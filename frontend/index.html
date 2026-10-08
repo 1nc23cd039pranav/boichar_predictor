@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Agri-Residue Biochar Platform — Field Analysis</title>
+    <meta name="description" content="Smartphone-based crop residue analysis: estimate biochar yield, spectral profile, and get crop rotation advice from a single field photograph." />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script>
+      // Clean up any lingering service workers from other localhost projects (e.g. EcoBloom)
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.getRegistrations().then(function(registrations) {
+          for (let registration of registrations) {
+            registration.unregister();
+          }
+        });
+      }
+    </script>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

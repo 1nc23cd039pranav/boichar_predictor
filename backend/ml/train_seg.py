@@ -1,0 +1,240 @@
+"""
+train_seg.py - Training script for the residue segmentation model.
+
+Architecture: U-Net with ImageNet-pretrained ResNet-50 encoder.
+Loss: L_seg = 0.5 * BCE + 0.5 * Dice  (gamma = 0.5)
+Baselines trained in the same script: MobileNetV2-UNet and Otsu threshold.
+
+NOTE: This script requires actual training data (CropAndWeed or a residue
+      dataset). See docs/data_card.md for dataset details and download instructions.
+      Without data, the script will exit cleanly with an informative message.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+
+# ---------------------------------------------------------------------------
+# Check dependencies
+# ---------------------------------------------------------------------------
+try:
+    import torch
+    import torch.nn as nn
+    import torch.optim as optim
+    from torch.utils.data import DataLoader
+    TORCH_OK = True
+except ImportError:
+    TORCH_OK = False
+
+try:
+    import segmentation_models_pytorch as smp
+    SMP_OK = True
+except ImportError:
+    SMP_OK = False
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from app.config import GLOBAL_SEED, CHECKPOINT_DIR
+
+SEEDS = [42, 123, 999]
+
+
+def set_seed(seed: int):
+    import random
+    random.seed(seed)
+    np.random.seed(seed)
+    if TORCH_OK:
+        torch.manual_seed(seed)
+        if torch.cuda.is_available():
+            torch.cuda.manual_seed_all(seed)
+
+
+# ---------------------------------------------------------------------------
+# Loss
+# ---------------------------------------------------------------------------
+
+class CombinedLoss(nn.Module):
+    """L_seg = gamma * BCE + (1 - gamma) * Dice,  gamma = 0.5"""
+    def __init__(self, gamma: float = 0.5):
+        super().__init__()
+        self.gamma = gamma
+        self.bce   = nn.BCEWithLogitsLoss()
+
+    def forward(self, logits: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+        bce_loss  = self.bce(logits, targets.float())
+        probs     = torch.sigmoid(logits)
+        smooth    = 1e-6
+        inter     = (probs * targets).sum(dim=(2, 3))
+        union     = probs.sum(dim=(2, 3)) + targets.sum(dim=(2, 3))
+        dice_loss = 1.0 - (2.0 * inter + smooth) / (union + smooth)
+        dice_loss = dice_loss.mean()
+        return self.gamma * bce_loss + (1.0 - self.gamma) * dice_loss
+
+
+# ---------------------------------------------------------------------------
+# Metrics
+# ---------------------------------------------------------------------------
+
+def compute_dice_miou(preds: np.ndarray, targets: np.ndarray) -> tuple[float, float]:
+    """Compute binary Dice and mIoU. Both arrays are binary (0/1)."""
+    smooth = 1e-6
+    inter  = (preds * targets).sum()
+    dice   = (2 * inter + smooth) / (preds.sum() + targets.sum() + smooth)
+    union  = (preds | targets).sum()
+    iou    = (inter + smooth) / (union + smooth)
+    bg_inter = ((1 - preds) * (1 - targets)).sum()
+    bg_union = ((1 - preds) | (1 - targets)).sum()
+    bg_iou   = (bg_inter + smooth) / (bg_union + smooth)
+    miou     = (iou + bg_iou) / 2.0
+    return float(dice), float(miou)
+
+
+# ---------------------------------------------------------------------------
+# Otsu baseline
+# ---------------------------------------------------------------------------
+
+def otsu_evaluate(val_loader) -> tuple[float, float]:
+    """Compute Dice/mIoU for Otsu thresholding on the G channel."""
+    import cv2
+    all_dice, all_miou = [], []
+    for images, masks in val_loader:
+        for img, mask in zip(images, masks):
+            np_img  = (img.numpy().transpose(1, 2, 0) * 255).astype(np.uint8)
+            gray    = cv2.cvtColor(np_img, cv2.COLOR_RGB2GRAY)
+            _, thresh = cv2.threshold(gray, 0, 255, cv2.THRESH_OTSU)
+            pred    = (thresh > 0).astype(np.int32)
+            tgt     = (mask.numpy() > 0).astype(np.int32)
+            d, m    = compute_dice_miou(pred, tgt)
+            all_dice.append(d); all_miou.append(m)
+    return float(np.mean(all_dice)), float(np.mean(all_miou))
+
+
+# ---------------------------------------------------------------------------
+# Training loop
+# ---------------------------------------------------------------------------
+
+def train_one_model(encoder: str, seed: int, num_epochs: int, lr: float,
+                    train_loader, val_loader, device: str, out_dir: Path):
+    """Train a single U-Net variant and return best val Dice."""
+    if not (TORCH_OK and SMP_OK):
+        print(f"  [SKIP] PyTorch or SMP not available.")
+        return 0.0
+
+    set_seed(seed)
+    model = smp.Unet(
+        encoder_name=encoder,
+        encoder_weights="imagenet",
+        in_channels=3,
+        classes=1,
+    ).to(device)
+
+    loss_fn = CombinedLoss(gamma=0.5)
+    optim_  = optim.Adam(model.parameters(), lr=lr)
+    scaler  = torch.cuda.amp.GradScaler() if device != "cpu" else None
+
+    best_dice = 0.0
+    patience  = 10
+    no_improve = 0
+
+    for epoch in range(1, num_epochs + 1):
+        model.train()
+        for images, masks in train_loader:
+            images, masks = images.to(device), masks.to(device)
+            optim_.zero_grad()
+            if scaler:
+                with torch.cuda.amp.autocast():
+                    logits = model(images)
+                    loss   = loss_fn(logits, masks)
+                scaler.scale(loss).backward()
+                scaler.step(optim_)
+                scaler.update()
+            else:
+                logits = model(images)
+                loss   = loss_fn(logits, masks)
+                loss.backward()
+                optim_.step()
+
+        # Validation
+        model.eval()
+        dice_scores = []
+        with torch.no_grad():
+            for images, masks in val_loader:
+                images, masks = images.to(device), masks.to(device)
+                logits = model(images)
+                preds  = (torch.sigmoid(logits) > 0.5).cpu().numpy().astype(np.int32)
+                tgts   = masks.cpu().numpy().astype(np.int32)
+                for p, t in zip(preds, tgts):
+                    d, _ = compute_dice_miou(p[0], t[0])
+                    dice_scores.append(d)
+        val_dice = float(np.mean(dice_scores))
+        print(f"    Epoch {epoch:3d} | val_dice={val_dice:.4f}")
+
+        if val_dice > best_dice:
+            best_dice = val_dice
+            no_improve = 0
+            torch.jit.script(model).save(str(out_dir / f"seg_{encoder.replace('-','_')}_seed{seed}.pt"))
+        else:
+            no_improve += 1
+            if no_improve >= patience:
+                print(f"    Early stopping at epoch {epoch}.")
+                break
+
+    return best_dice
+
+
+# ---------------------------------------------------------------------------
+# Main
+# ---------------------------------------------------------------------------
+
+def main():
+    parser = argparse.ArgumentParser(description="Train segmentation models.")
+    parser.add_argument("--data-dir",   default=str(ROOT.parent / "data" / "processed"))
+    parser.add_argument("--epochs",     type=int, default=50)
+    parser.add_argument("--lr",         type=float, default=1e-4)
+    parser.add_argument("--batch-size", type=int, default=8)
+    args = parser.parse_args()
+
+    data_path = Path(args.data_dir)
+    if not (data_path / "train").exists():
+        print(
+            f"[WARN] Training data not found at {data_path}/train.\n"
+            "Download CropAndWeed (or a residue dataset) and run the data loader first.\n"
+            "See docs/data_card.md for instructions.\n"
+            "Exiting without training."
+        )
+        sys.exit(0)
+
+    device = "cuda" if (TORCH_OK and torch.cuda.is_available()) else "cpu"
+    print(f"Device: {device}")
+    CHECKPOINT_DIR.mkdir(exist_ok=True)
+
+    results = {}
+
+    for encoder in ["resnet50", "mobilenet_v2"]:
+        results[encoder] = []
+        for seed in SEEDS:
+            print(f"\n=== {encoder}, seed={seed} ===")
+            # Loaders would be constructed from data_path; placeholder here.
+            train_loader = None  # TODO: replace with actual DataLoader
+            val_loader   = None
+            dice = train_one_model(encoder, seed, args.epochs, args.lr,
+                                   train_loader, val_loader, device, CHECKPOINT_DIR)
+            results[encoder].append(dice)
+        print(f"{encoder}: mean Dice = {np.mean(results[encoder]):.4f} ± {np.std(results[encoder]):.4f}")
+
+    # Save results
+    out_path = ROOT.parent / "docs" / "seg_results_raw.json"
+    with open(out_path, "w") as f:
+        json.dump(results, f, indent=2)
+    print(f"\nResults saved to {out_path}")
+
+
+if __name__ == "__main__":
+    main()

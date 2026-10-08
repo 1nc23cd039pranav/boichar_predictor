@@ -1,0 +1,427 @@
+[
+  {
+    "sample_id": "quad_0001",
+    "session_id": "session_01",
+    "image_path": "data\\synthetic\\quad_0001.jpg",
+    "mask_path": "data\\synthetic\\quad_0001_mask.png",
+    "crop": "wheat",
+    "ground_truth": {
+      "scr": 0.1602,
+      "moisture": 0.3548,
+      "lcr": 1.7461,
+      "stubble_height_m": 0.0594,
+      "dry_mass_kg": 0.3992,
+      "biochar_yield_kg": 0.3391
+    },
+    "synthetic": true,
+    "note": "Generated synthetic quadrant with known parameters for pipeline verification"
+  },
+  {
+    "sample_id": "quad_0002",
+    "session_id": "session_02",
+    "image_path": "data\\synthetic\\quad_0002.jpg",
+    "mask_path": "data\\synthetic\\quad_0002_mask.png",
+    "crop": "rice",
+    "ground_truth": {
+      "scr": 0.2567,
+      "moisture": 0.2383,
+      "lcr": 2.0177,
+      "stubble_height_m": 0.0872,
+      "dry_mass_kg": 1.1935,
+      "biochar_yield_kg": 1.175
+    },
+    "synthetic": true,
+    "note": "Generated synthetic quadrant with known parameters for pipeline verification"
+  },
+  {
+    "sample_id": "quad_0003",
+    "session_id": "session_03",
+    "image_path": "data\\synthetic\\quad_0003.jpg",
+    "mask_path": "data\\synthetic\\quad_0003_mask.png",
+    "crop": "rice",
+    "ground_truth": {
+      "scr": 0.0773,
+      "moisture": 0.091,
+      "lcr": 1.0557,
+      "stubble_height_m": 0.1302,
+      "dry_mass_kg": 0.6405,
+      "biochar_yield_kg": 0.3888
+    },
+    "synthetic": true,
+    "note": "Generated synthetic quadrant with known parameters for pipeline verification"
+  },
+  {
+    "sample_id": "quad_0004",
+    "session_id": "session_04",
+    "image_path": "data\\synthetic\\quad_0004.jpg",
+    "mask_path": "data\\synthetic\\quad_0004_mask.png",
+    "crop": "rice",
+    "ground_truth": {
+      "scr": 0.2655,
+      "moisture": 0.202,
+      "lcr": 1.6733,
+      "stubble_height_m": 0.1378,
+      "dry_mass_kg": 2.0441,
+      "biochar_yield_kg": 1.7302
+    },
+    "synthetic": true,
+    "note": "Generated synthetic quadrant with known parameters for pipeline verification"
+  },
+  {
+    "sample_id": "quad_0005",
+    "session_id": "session_05",
+    "image_path": "data\\synthetic\\quad_0005.jpg",
+    "mask_path": "data\\synthetic\\quad_0005_mask.png",
+    "crop": "rice",
+    "ground_truth": {
+      "scr": 0.151,
+      "moisture": 0.266,
+      "lcr": 1.4748,
+      "stubble_height_m": 0.0509,
+      "dry_mass_kg": 0.3949,
+      "biochar_yield_kg": 0.2968
+    },
+    "synthetic": true,
+    "note": "Generated synthetic quadrant with known parameters for pipeline verification"
+  },
+  {
+    "sample_id": "quad_0009",
+    "session_id": "session_01",
+    "image_path": "data\\synthetic\\quad_0009.jpg",
+    "mask_path": "data\\synthetic\\quad_0009_mask.png",
+    "crop": "rice",
+    "ground_truth": {
+      "scr": 0.1944,
+      "moisture": 0.376,
+      "lcr": 1.8349,
+      "stubble_height_m": 0.1183,
+      "dry_mass_kg": 1.0046,
+      "biochar_yield_kg": 0.8871
+    },
+    "synthetic": true,
+    "note": "Generated synthetic quadrant with known parameters for pipeline verification"
+  },
+  {
+    "sample_id": "quad_0010",
+    "session_id": "session_02",
+    "image_path": "data\\synthetic\\quad_0010.jpg",
+    "mask_path": "data\\synthetic\\quad_0010_mask.png",
+    "crop": "maize",
+    "ground_truth": {
+      "scr": 0.1643,
+      "moisture": 0.132,
+      "lcr": 0.8341,
+      "stubble_height_m": 0.1448,
+      "dry_mass_kg": 1.1356,
+      "biochar_yield_kg": 0.5752
+    },
+    "synthetic": true,
+    "note": "Generated synthetic quadrant with known parameters for pipeline verification"
+  },
+  {
+    "sample_id": "quad_0011",
+    "session_id": "session_03",
+    "image_path": "data\\synthetic\\quad_0011.jpg",
+    "mask_path": "data\\synthetic\\quad_0011_mask.png",
+    "crop": "maize",
+    "ground_truth": {
+      "scr": 0.1234,
+      "moisture": 0.1232,
+      "lcr": 0.836,
+      "stubble_height_m": 0.0574,
+      "dry_mass_kg": 0.3416,
+      "biochar_yield_kg": 0.1738
+    },
+    "synthetic": true,
+    "note": "Generated synthetic quadrant with known parameters for pipeline verification"
+  },
+  {
+    "sample_id": "quad_0012",
+    "session_id": "session_04",
+    "image_path": "data\\synthetic\\quad_0012.jpg",
+    "mask_path": "data\\synthetic\\quad_0012_mask.png",
+    "crop": "wheat",
+    "ground_truth": {
+      "scr": 0.2026,
+      "moisture": 0.3771,
+      "lcr": 1.0722,
+      "stubble_height_m": 0.0783,
+      "dry_mass_kg": 0.6424,
+      "biochar_yield_kg": 0.3613
+    },
+    "synthetic": true,
+    "note": "Generated synthetic quadrant with known parameters for pipeline verification"
+  },
+  {
+    "sample_id": "quad_0013",
+    "session_id": "session_05",
+    "image_path": "data\\synthetic\\quad_0013.jpg",
+    "mask_path": "data\\synthetic\\quad_0013_mask.png",
+    "crop": "wheat",
+    "ground_truth": {
+      "scr": 0.2538,
+      "moisture": 0.2678,
+      "lcr": 1.2407,
+      "stubble_height_m": 0.1103,
+      "dry_mass_kg": 1.3329,
+      "biochar_yield_kg": 0.8702
+    },
+    "synthetic": true,
+    "note": "Generated synthetic quadrant with known parameters for pipeline verification"
+  },
+  {
+    "sample_id": "quad_0017",
+    "session_id": "session_01",
+    "image_path": "data\\synthetic\\quad_0017.jpg",
+    "mask_path": "data\\synthetic\\quad_0017_mask.png",
+    "crop": "maize",
+    "ground_truth": {
+      "scr": 0.2002,
+      "moisture": 0.2572,
+      "lcr": 2.1077,
+      "stubble_height_m": 0.1319,
+      "dry_mass_kg": 1.0791,
+      "biochar_yield_kg": 1.0995
+    },
+    "synthetic": true,
+    "note": "Generated synthetic quadrant with known parameters for pipeline verification"
+  },
+  {
+    "sample_id": "quad_0018",
+    "session_id": "session_02",
+    "image_path": "data\\synthetic\\quad_0018.jpg",
+    "mask_path": "data\\synthetic\\quad_0018_mask.png",
+    "crop": "maize",
+    "ground_truth": {
+      "scr": 0.0845,
+      "moisture": 0.2061,
+      "lcr": 1.776,
+      "stubble_height_m": 0.1467,
+      "dry_mass_kg": 0.5417,
+      "biochar_yield_kg": 0.4814
+    },
+    "synthetic": true,
+    "note": "Generated synthetic quadrant with known parameters for pipeline verification"
+  },
+  {
+    "sample_id": "quad_0019",
+    "session_id": "session_03",
+    "image_path": "data\\synthetic\\quad_0019.jpg",
+    "mask_path": "data\\synthetic\\quad_0019_mask.png",
+    "crop": "rice",
+    "ground_truth": {
+      "scr": 0.2254,
+      "moisture": 0.116,
+      "lcr": 0.7321,
+      "stubble_height_m": 0.0578,
+      "dry_mass_kg": 0.8064,
+      "biochar_yield_kg": 0.3763
+    },
+    "synthetic": true,
+    "note": "Generated synthetic quadrant with known parameters for pipeline verification"
+  },
+  {
+    "sample_id": "quad_0020",
+    "session_id": "session_04",
+    "image_path": "data\\synthetic\\quad_0020.jpg",
+    "mask_path": "data\\synthetic\\quad_0020_mask.png",
+    "crop": "maize",
+    "ground_truth": {
+      "scr": 0.1295,
+      "moisture": 0.2219,
+      "lcr": 1.3331,
+      "stubble_height_m": 0.1405,
+      "dry_mass_kg": 0.7786,
+      "biochar_yield_kg": 0.545
+    },
+    "synthetic": true,
+    "note": "Generated synthetic quadrant with known parameters for pipeline verification"
+  },
+  {
+    "sample_id": "quad_0021",
+    "session_id": "session_05",
+    "image_path": "data\\synthetic\\quad_0021.jpg",
+    "mask_path": "data\\synthetic\\quad_0021_mask.png",
+    "crop": "wheat",
+    "ground_truth": {
+      "scr": 0.0736,
+      "moisture": 0.2471,
+      "lcr": 1.0369,
+      "stubble_height_m": 0.1159,
+      "dry_mass_kg": 0.4176,
+      "biochar_yield_kg": 0.2384
+    },
+    "synthetic": true,
+    "note": "Generated synthetic quadrant with known parameters for pipeline verification"
+  },
+  {
+    "sample_id": "quad_0025",
+    "session_id": "session_01",
+    "image_path": "data\\synthetic\\quad_0025.jpg",
+    "mask_path": "data\\synthetic\\quad_0025_mask.png",
+    "crop": "maize",
+    "ground_truth": {
+      "scr": 0.2359,
+      "moisture": 0.3983,
+      "lcr": 1.1051,
+      "stubble_height_m": 0.1417,
+      "dry_mass_kg": 1.1064,
+      "biochar_yield_kg": 0.6333
+    },
+    "synthetic": true,
+    "note": "Generated synthetic quadrant with known parameters for pipeline verification"
+  },
+  {
+    "sample_id": "quad_0026",
+    "session_id": "session_02",
+    "image_path": "data\\synthetic\\quad_0026.jpg",
+    "mask_path": "data\\synthetic\\quad_0026_mask.png",
+    "crop": "wheat",
+    "ground_truth": {
+      "scr": 0.2616,
+      "moisture": 0.11,
+      "lcr": 1.0586,
+      "stubble_height_m": 0.0903,
+      "dry_mass_kg": 1.3671,
+      "biochar_yield_kg": 0.8268
+    },
+    "synthetic": true,
+    "note": "Generated synthetic quadrant with known parameters for pipeline verification"
+  },
+  {
+    "sample_id": "quad_0027",
+    "session_id": "session_03",
+    "image_path": "data\\synthetic\\quad_0027.jpg",
+    "mask_path": "data\\synthetic\\quad_0027_mask.png",
+    "crop": "wheat",
+    "ground_truth": {
+      "scr": 0.2376,
+      "moisture": 0.1577,
+      "lcr": 1.7173,
+      "stubble_height_m": 0.0961,
+      "dry_mass_kg": 1.2503,
+      "biochar_yield_kg": 1.0913
+    },
+    "synthetic": true,
+    "note": "Generated synthetic quadrant with known parameters for pipeline verification"
+  },
+  {
+    "sample_id": "quad_0028",
+    "session_id": "session_04",
+    "image_path": "data\\synthetic\\quad_0028.jpg",
+    "mask_path": "data\\synthetic\\quad_0028_mask.png",
+    "crop": "rice",
+    "ground_truth": {
+      "scr": 0.0759,
+      "moisture": 0.3582,
+      "lcr": 1.5295,
+      "stubble_height_m": 0.1361,
+      "dry_mass_kg": 0.4644,
+      "biochar_yield_kg": 0.352
+    },
+    "synthetic": true,
+    "note": "Generated synthetic quadrant with known parameters for pipeline verification"
+  },
+  {
+    "sample_id": "quad_0029",
+    "session_id": "session_05",
+    "image_path": "data\\synthetic\\quad_0029.jpg",
+    "mask_path": "data\\synthetic\\quad_0029_mask.png",
+    "crop": "wheat",
+    "ground_truth": {
+      "scr": 0.2404,
+      "moisture": 0.3967,
+      "lcr": 1.5349,
+      "stubble_height_m": 0.0644,
+      "dry_mass_kg": 0.6069,
+      "biochar_yield_kg": 0.4572
+    },
+    "synthetic": true,
+    "note": "Generated synthetic quadrant with known parameters for pipeline verification"
+  },
+  {
+    "sample_id": "quad_0033",
+    "session_id": "session_01",
+    "image_path": "data\\synthetic\\quad_0033.jpg",
+    "mask_path": "data\\synthetic\\quad_0033_mask.png",
+    "crop": "maize",
+    "ground_truth": {
+      "scr": 0.1586,
+      "moisture": 0.3416,
+      "lcr": 1.3049,
+      "stubble_height_m": 0.0939,
+      "dry_mass_kg": 0.539,
+      "biochar_yield_kg": 0.3593
+    },
+    "synthetic": true,
+    "note": "Generated synthetic quadrant with known parameters for pipeline verification"
+  },
+  {
+    "sample_id": "quad_0034",
+    "session_id": "session_02",
+    "image_path": "data\\synthetic\\quad_0034.jpg",
+    "mask_path": "data\\synthetic\\quad_0034_mask.png",
+    "crop": "maize",
+    "ground_truth": {
+      "scr": 0.2209,
+      "moisture": 0.0815,
+      "lcr": 1.722,
+      "stubble_height_m": 0.0692,
+      "dry_mass_kg": 0.7722,
+      "biochar_yield_kg": 0.6861
+    },
+    "synthetic": true,
+    "note": "Generated synthetic quadrant with known parameters for pipeline verification"
+  },
+  {
+    "sample_id": "quad_0035",
+    "session_id": "session_03",
+    "image_path": "data\\synthetic\\quad_0035.jpg",
+    "mask_path": "data\\synthetic\\quad_0035_mask.png",
+    "crop": "maize",
+    "ground_truth": {
+      "scr": 0.1,
+      "moisture": 0.1191,
+      "lcr": 1.7095,
+      "stubble_height_m": 0.1184,
+      "dry_mass_kg": 0.5739,
+      "biochar_yield_kg": 0.503
+    },
+    "synthetic": true,
+    "note": "Generated synthetic quadrant with known parameters for pipeline verification"
+  },
+  {
+    "sample_id": "quad_0036",
+    "session_id": "session_04",
+    "image_path": "data\\synthetic\\quad_0036.jpg",
+    "mask_path": "data\\synthetic\\quad_0036_mask.png",
+    "crop": "maize",
+    "ground_truth": {
+      "scr": 0.0707,
+      "moisture": 0.322,
+      "lcr": 1.1402,
+      "stubble_height_m": 0.1009,
+      "dry_mass_kg": 0.2661,
+      "biochar_yield_kg": 0.1599
+    },
+    "synthetic": true,
+    "note": "Generated synthetic quadrant with known parameters for pipeline verification"
+  },
+  {
+    "sample_id": "quad_0037",
+    "session_id": "session_05",
+    "image_path": "data\\synthetic\\quad_0037.jpg",
+    "mask_path": "data\\synthetic\\quad_0037_mask.png",
+    "crop": "wheat",
+    "ground_truth": {
+      "scr": 0.2371,
+      "moisture": 0.3616,
+      "lcr": 2.1776,
+      "stubble_height_m": 0.0547,
+      "dry_mass_kg": 0.5383,
+      "biochar_yield_kg": 0.5542
+    },
+    "synthetic": true,
+    "note": "Generated synthetic quadrant with known parameters for pipeline verification"
+  }
+]

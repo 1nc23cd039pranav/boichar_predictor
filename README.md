@@ -1,0 +1,167 @@
+# Agri-Residue Biochar & Crop Management Platform
+
+A software-only implementation of the research paper:  
+**"Agri-Residue-to-Resource: Smartphone-Based Spectral Reconstruction for Biochar Yield Forecasting and Crop-Residue Management"** (Divya et al., NCET).
+
+---
+
+> [!IMPORTANT]
+> ### Section 0: Known Limitations, Domain Shifts & Critical Disclosures
+> 1. **No Physical Laboratory Hardware**: No laboratory spectrometers, convective ovens, or retort pyrolysis kilns exist for this software implementation. All laboratory metrics are modeled via public datasets, empirical stoichiometry, and seeded synthetic baselines.
+> 2. **Visible "Simulated" / "Estimated" Labels**: Every predicted yield, spectral band value, moisture estimation, and fertilizer offset across the web application, PDF reports, and documentation is explicitly marked as **"Estimated"** or **"Simulated"**.
+> 3. **Paper Benchmark Targets vs. Measured Performance**: Benchmark figures reported in the research paper (e.g. Dice 0.932, Spectral RMSE 0.038, Pyrolysis $R^2 = 0.864$) represent aspirational targets. Because the original paper omitted exact train/test splits, confidence intervals, and retort hyperparameters, our software reports actual measured values as-is (see [`docs/results.md`](docs/results.md)).
+> 4. **Residue Ground Truth Gap**: Public agricultural vision datasets (e.g. CropAndWeed) provide bounding boxes and masks for standing green crops and weeds, not post-harvest stubble or flat straw.
+> 5. **Spectral Domain Shift**: Agro-HSR consists of living sweet potato vegetative canopies (strong chlorophyll absorption at 680 nm, steep red edge). Crop residue consists of senescent, desiccated lignocellulosic matter. Reconstructing stubble spectra from sweet potato data is an unvalidated domain shift.
+> 6. **Circular Yield Validation**: Yield $R^2$ scores computed on synthetic data reflect mathematical self-consistency with stoichiometric formulas, not physical retort validation.
+> 7. **Decision-Support Advisory**: The crop rotation and fertilizer advisory engine is designed for decision-support only and must be validated by a certified local agronomist before operational field execution.
+
+---
+
+## Features
+
+- **Geometric & Color Calibration**:
+  - Detects standard ID-1 reference card ($8.56\text{ cm} \times 5.398\text{ cm}$).
+  - Computes homography perspective warp for metric orthorectification.
+  - Applies Gray-World white balance normalization under varying sunlight.
+  - Graceful fallback with warning flags if card is absent.
+- **Residue Semantic Segmentation**:
+  - ImageNet-pretrained ResNet-50 / MobileNetV2 U-Net architectures (`ml/train_seg.py`).
+  - Adaptive colour-heuristic fallback ($2R - G - B$ Excess Red Index) for zero-setup demo mode.
+  - Calculates Surface Cover Ratio (SCR).
+- **RGB-to-Hyperspectral Reconstruction (400–1000 nm)**:
+  - 31 discrete spectral bands at 20 nm intervals.
+  - Interactive Plotly visualization with 680 nm lignin marker and 960–980 nm water absorption band.
+  - Linear interpolation at 970 nm.
+  - Estimates Moisture Content (MC) and Lignin-to-Cellulose Ratio (LCR).
+- **Biochar Pyrolysis & Soil Stoichiometry**:
+  - Retort biochar yield formulation with 1,000-iteration Monte Carlo uncertainty analysis ($\pm 20\%$ stubble height, $\pm 10\%$ MC, $\pm 10\%$ LCR).
+  - Reports Low (P10), Central (P50), and High (P90) yield estimates.
+  - Illustrative Nitrogen (N) and Phosphorus (P) chemical fertilizer offset percentages.
+- **Agronomic Crop Rotation Advisory**:
+  - Powered by Gemini 2.5 Flash with complete offline deterministic agronomic fallback.
+  - **C:N Ratio Safety Guard**: Automatically sets high C:N flag and enforces legume rotation when $\text{LCR} > 1.4$ to prevent soil microbial nitrogen immobilization.
+- **Production Web UI & PDF Export**:
+  - Modern, warm responsive interface (TypeScript, React, Vite).
+  - Side-by-side rectified image viewer with residue mask opacity slider.
+  - Exportable, multi-page vector PDF report (ReportLab) with summary, parameters, and legal caveats.
+
+---
+
+## Project Structure
+
+```
+agri-residue-project/
+├── backend/
+│   ├── app/
+│   │   ├── config.py             # Global parameters, band definitions, formulas
+│   │   ├── main.py               # FastAPI application endpoints
+│   │   ├── schemas.py            # Pydantic v2 schemas
+│   │   └── services/
+│   │       ├── calibration.py    # Card detection, homography, white balance
+│   │       ├── segmentation.py   # Residue segmentation and SCR computation
+│   │       ├── spectral_gan.py   # RGB-to-Hyperspectral reconstruction
+│   │       ├── pyrolysis.py      # Biochar yield & Monte Carlo uncertainty
+│   │       ├── gemini_advisor.py # Gemini 2.5 Flash & deterministic fallback
+│   │       └── report.py         # Vector PDF report generator (ReportLab)
+│   ├── ml/
+│   │   ├── train_seg.py          # Segmentation training (ResNet-50 / MobileNetV2)
+│   │   ├── train_gan.py          # RGB-to-Spectral GAN training
+│   │   ├── train_regression.py   # Yield regression models (RF, GBR)
+│   │   └── eval_all.py           # Master benchmark evaluation script
+│   └── tests/
+│       ├── test_services.py      # Unit tests for all core services
+│       ├── test_api.py           # End-to-end FastAPI endpoint tests
+│       └── test_robustness.py    # Robustness under tilt, blur, shadows, missing card
+├── frontend/
+│   ├── src/
+│   │   ├── api/api.ts            # Typed client API
+│   │   ├── components/
+│   │   │   ├── CaptureUploader.tsx # Mobile capture, drag-drop, parameter inputs
+│   │   │   ├── ImageViewer.tsx     # 3-pane viewer with mask opacity slider
+│   │   │   ├── MetricDashboard.tsx # Metrics grid with clear 'Estimated' tags
+│   │   │   ├── SpectralChart.tsx   # Plotly 31-band spectral reflectance curve
+│   │   │   ├── AdvisoryCard.tsx    # Crop rotation plan & C:N safety alerts
+│   │   │   └── Nav.tsx             # Accessible navigation bar
+│   │   ├── pages/
+│   │   │   ├── AnalyzePage.tsx     # Main analysis interface
+│   │   │   ├── MethodPage.tsx      # Math formulations and pipeline documentation
+│   │   │   ├── AccuracyPage.tsx    # Real benchmark table & Section 0 gap list
+│   │   │   └── LegalPages.tsx      # Terms of Service & Privacy Policy [DRAFT]
+│   │   ├── App.tsx               # Client router
+│   │   └── index.css             # Cohesive warm design tokens & utility styles
+└── docs/
+    ├── data_card.md              # Dataset provenance, roles, and download steps
+    ├── architecture.md           # Mermaid pipeline architecture & math formulas
+    ├── results.md                # Real measured evaluation results vs targets
+    └── viva.md                   # Technical viva voce defense answers
+```
+
+---
+
+## Quickstart
+
+### Prerequisites
+- Python 3.11+
+- Node.js 18+
+
+### 1. Environment Setup
+Create a `.env` file in the root or `backend/` directory:
+```bash
+GEMINI_API_KEY=your_gemini_api_key_here  # Optional: runs offline fallback if omitted
+```
+
+### 2. Backend Setup
+```bash
+cd backend
+pip install -r requirements.txt
+uvicorn app.main:app --reload --port 8000
+```
+Backend runs at `http://localhost:8000`. Swagger API docs: `http://localhost:8000/docs`.
+
+### 3. Frontend Setup
+```bash
+cd frontend
+npm install
+npm run dev
+```
+Frontend runs at `http://localhost:5173`.
+
+---
+
+## Testing & Quality Assurance
+
+### Run Backend Unit, Integration & Robustness Tests
+```bash
+cd backend
+# Disable third-party plugin conflicts if needed
+$env:PYTEST_DISABLE_PLUGIN_AUTOLOAD="1"  # PowerShell
+python -m pytest tests/ -v --tb=short
+```
+*Current test suite: 35 passing tests covering calibration, stoichiometry, Monte Carlo bounds, Gemini fallbacks, API routes, PDF output, and robustness under tilt, blur, shadows, and missing card.*
+
+### Build Frontend Production Bundle
+```bash
+cd frontend
+npm run build
+```
+
+### Run Evaluation Script
+```bash
+cd backend
+python ml/eval_all.py
+```
+Regenerates [`docs/results.md`](docs/results.md) with measured latencies and metrics.
+
+---
+
+## API Endpoints
+
+- `GET /health` — Health check and service status.
+- `GET /api/model-info` — Inspect model versions, active mode (`full` vs `demo`), and disclosure notes.
+- `POST /api/analyze` — Full multi-stage pipeline: calibration $\rightarrow$ segmentation $\rightarrow$ spectral reconstruction $\rightarrow$ pyrolysis estimation $\rightarrow$ advisory generation.
+- `POST /api/report` — Compiles analysis results into a formatted, downloadable PDF document.
+
+---
+
+## Defense & Viva Voce
+Consult [`docs/viva.md`](docs/viva.md) for detailed responses to technical examiner questions, including satellite resolution comparisons, spectral super-resolution physics, soil nitrogen dynamics, and candid limitations disclosures.

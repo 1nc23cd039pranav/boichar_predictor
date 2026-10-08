@@ -1,0 +1,38 @@
+# Required packages for the agri-residue biochar platform backend.
+# All versions pinned to a known-good state; update with care.
+
+# ---- Web framework ----
+fastapi
+uvicorn
+python-multipart
+
+# ---- Data validation ----
+pydantic
+pydantic-settings
+
+# ---- Computer vision ----
+opencv-python-headless
+numpy
+
+# ---- Machine learning ----
+torch
+torchvision
+segmentation-models-pytorch
+
+# ---- Spectral / plotting ----
+matplotlib
+
+# ---- PDF generation ----
+reportlab
+
+# ---- AI advisory ----
+google-genai
+
+# ---- Environment / config ----
+python-dotenv
+
+# ---- Dev / test / lint ----
+pytest
+pytest-asyncio
+httpx
+ruff

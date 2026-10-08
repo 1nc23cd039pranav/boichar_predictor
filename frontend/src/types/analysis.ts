@@ -1,0 +1,93 @@
+/**
+ * types/analysis.ts
+ * 
+ * Strict TypeScript interfaces mirroring the backend Pydantic schemas exactly.
+ * No `any` types. All simulated/estimated values have companion note fields.
+ */
+
+export type CropType = 'wheat' | 'rice' | 'maize';
+export type RunMode  = 'full' | 'demo';
+
+export interface CalibrationResult {
+  pixels_per_cm:      number;
+  detected:           boolean;
+  confidence:         number;
+  failure_reason:     string | null;
+  illumination_method: string;
+}
+
+export interface SegmentationResult {
+  scr:        number;         // [0, 1] – residue coverage
+  dice_score: number | null;
+  model_used: string;
+  mode:       RunMode;
+}
+
+export interface SpectralBand {
+  wavelength_nm: number;
+  reflectance:   number;
+}
+
+export interface SpectralResult {
+  bands:            SpectralBand[];
+  moisture_content: number;         // fraction [0, 1)
+  lcr:              number;         // Lignin-to-Cellulose Ratio
+  note:             string;
+  mc_note:          string;
+  lcr_note:         string;
+}
+
+export interface YieldRange {
+  low:     number;
+  central: number;
+  high:    number;
+  unit:    string;
+  label:   string;
+}
+
+export interface PyrolysisResult {
+  volume_biomass_m3:  number;
+  dry_mass_kg:        number;
+  biochar_yield:      YieldRange;
+  n_offset_pct:       number;
+  p_offset_pct:       number;
+  n_offset_note:      string;
+  p_offset_note:      string;
+  high_cn_flag:       boolean;
+  r2_synthetic:       number | null;
+  uncertainty_note:   string;
+}
+
+export interface AdvisoryResult {
+  recommended_crop:      string;
+  reasoning:             string;
+  fertilizer_plan:       string;
+  soil_impact:           string;
+  caveats:               string;
+  ai_generated:          boolean;
+  fallback_label:        string | null;
+  decision_support_note: string;
+}
+
+export interface AnalysisResponse {
+  mode:                RunMode;
+  crop:                CropType;
+  area_m2:             number;
+  stubble_height_m:    number;
+  calibration:         CalibrationResult;
+  segmentation:        SegmentationResult;
+  spectral:            SpectralResult;
+  pyrolysis:           PyrolysisResult;
+  advisory:            AdvisoryResult;
+  original_image_b64:  string | null;
+  warped_image_b64:    string | null;
+  mask_overlay_b64:    string | null;
+  model_versions:      Record<string, string>;
+  simulated_label:     string;
+  evidence:            Record<string, unknown>;
+}
+
+export interface AnalysisError {
+  detail: string;
+  status: number;
+}
