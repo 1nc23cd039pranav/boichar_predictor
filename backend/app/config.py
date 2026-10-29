@@ -16,6 +16,7 @@ from dotenv import load_dotenv
 ROOT_DIR: Path = Path(__file__).resolve().parents[2]
 CHECKPOINT_DIR: Path = ROOT_DIR / "checkpoints"
 DATA_DIR: Path = ROOT_DIR / "data"
+DATABASE_PATH: Path = Path(os.getenv("DATABASE_PATH", str(DATA_DIR / "analysis.sqlite3")))
 
 # ---------------------------------------------------------------------------
 # Environment / API
@@ -23,7 +24,7 @@ DATA_DIR: Path = ROOT_DIR / "data"
 load_dotenv(ROOT_DIR / ".env")
 
 GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
-GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite")
 
 # ---------------------------------------------------------------------------
 # Reference card
@@ -107,6 +108,6 @@ GLOBAL_SEED: int = 42
 # ---------------------------------------------------------------------------
 # Model versions (updated at export time)
 # ---------------------------------------------------------------------------
-SEG_MODEL_VERSION:     str = "placeholder-v0"
+SEG_MODEL_VERSION:     str = "cropandweed-vegetation-proxy-v1"
 SPECTRAL_MODEL_VERSION: str = "placeholder-v0"
 REGRESSION_MODEL_VERSION: str = "placeholder-v0"

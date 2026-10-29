@@ -29,6 +29,28 @@ def test_model_info():
     assert "regression_model" in data
 
 
+def test_analysis_is_saved_to_sqlite():
+    img = Image.new("RGB", (64, 64), color=(180, 160, 120))
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG")
+    buf.seek(0)
+
+    response = client.post(
+        "/api/analyze",
+        data={"crop": "maize", "area_m2": 2.5, "stubble_height": 0.12},
+        files={"image": ("field.jpg", buf, "image/jpeg")},
+    )
+    assert response.status_code == 200
+
+    logs_response = client.get("/api/analyses?limit=1")
+    assert logs_response.status_code == 200
+    latest = logs_response.json()[0]
+    assert latest["crop"] == "maize"
+    assert latest["area_m2"] == 2.5
+    assert latest["biochar_yield_kg"] >= 0
+    assert "original_image_b64" not in latest
+
+
 def test_analyze_field_minimal():
     # Create a small valid test image (RGB)
     img = Image.new("RGB", (100, 100), color=(180, 160, 120))

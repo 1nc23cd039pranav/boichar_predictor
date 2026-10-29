@@ -145,6 +145,24 @@ cd frontend
 npm run build
 ```
 
+### CropAndWeed vegetation pretraining
+
+The CropAndWeed repository can be used for vegetation pretraining. It labels
+standing crops and weeds, not post-harvest residue, so the resulting checkpoint
+is explicitly a residue proxy and not residue validation.
+
+After running the official CropAndWeed `cnw/setup.py` under
+`backend/data/cropandweed/`, prepare binary masks and train:
+
+```bash
+cd backend
+python ml/prepare_cropandweed.py --source-dir data/cropandweed
+python ml/train_seg.py --data-dir data/cropandweed_processed --epochs 30
+```
+
+This writes `checkpoints/seg_resnet50.pt`, which the API will load for
+segmentation when PyTorch is available.
+
 ### Run Evaluation Script
 ```bash
 cd backend
@@ -159,7 +177,18 @@ Regenerates [`docs/results.md`](docs/results.md) with measured latencies and met
 - `GET /health` — Health check and service status.
 - `GET /api/model-info` — Inspect model versions, active mode (`full` vs `demo`), and disclosure notes.
 - `POST /api/analyze` — Full multi-stage pipeline: calibration $\rightarrow$ segmentation $\rightarrow$ spectral reconstruction $\rightarrow$ pyrolysis estimation $\rightarrow$ advisory generation.
+- `GET /api/analyses` — Returns recent analysis logs (inputs and derived metrics only; uploaded images are not stored).
 - `POST /api/report` — Compiles analysis results into a formatted, downloadable PDF document.
+
+### Analysis history
+
+Successful analyses are recorded in a local SQLite database at
+`backend/data/analysis.sqlite3`. The database stores the crop, field area,
+stubble height, estimated residue and spectral metrics, biochar yield, nutrient
+offsets, C:N warning flag, run mode, and UTC timestamp. Uploaded photographs
+and generated base64 previews are never written to the database.
+
+Set `DATABASE_PATH` in the environment to use a different SQLite file path.
 
 ---
 

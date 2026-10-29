@@ -39,6 +39,10 @@ def get_evidence_summary() -> dict:
         },
         "datasets": {
             "residue_masks": residue_masks,
+            "cropandweed_vegetation_proxy": _has_files(
+                DATA_DIR / "cropandweed_processed" / "train" / "masks",
+                ("*.png",),
+            ),
             "spectral_cubes": spectral_cubes,
             "laboratory_yield": lab_yield,
         },
@@ -49,6 +53,7 @@ def get_evidence_summary() -> dict:
         },
         "limitations": [
             "CropAndWeed plant/weed labels are not residue ground truth.",
+            "The segmentation checkpoint is pretrained on standing vegetation and is a residue proxy.",
             "Agro-HSR sweet-potato spectra do not validate wheat or rice residue.",
             "970 nm is interpolated from 960 and 980 nm; it is not a measured band.",
             "Offset constants and default stubble heights are illustrative assumptions.",

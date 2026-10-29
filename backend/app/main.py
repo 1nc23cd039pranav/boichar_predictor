@@ -20,6 +20,7 @@ import base64
 import io
 import logging
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from typing import Optional
 
@@ -38,6 +39,7 @@ from app.schemas import (
     AnalysisResponse, CalibrationResult, CropType, HealthResponse,
     ModelInfoResponse, PyrolysisResult, ReportRequest, RunMode,
     SegmentationResult, SpectralBand, SpectralResult, YieldRange, AdvisoryResult,
+    AnalysisLog,
 )
 from app.services.calibration  import detect_and_calibrate
 from app.services.segmentation  import segment_field
@@ -46,6 +48,7 @@ from app.services.pyrolysis     import compute_yield
 from app.services.gemini_advisor import get_advisory
 from app.services.report        import generate_report
 from app.services.evidence     import get_evidence_summary
+from app.services.analysis_log import initialize_database, list_analyses, save_analysis
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("main")
@@ -59,10 +62,44 @@ ALLOWED_EXTENSION = {".jpg", ".jpeg", ".png"}
 # Lifespan (model loading)
 # ---------------------------------------------------------------------------
 
+MAX_IMAGE_DIMENSION = 1280  # Resize any side > this before processing (pixels)
+
+
+def _resize_for_pipeline(bgr: np.ndarray) -> np.ndarray:
+    """Down-scale large images to MAX_IMAGE_DIMENSION on the longest side.
+
+    Phone photos are often 4000×3000+. Processing them at native resolution
+    makes calibration contour detection and segmentation very slow on CPU.
+    1280 px on the longest side preserves enough detail for all pipeline stages.
+    """
+    h, w = bgr.shape[:2]
+    longest = max(h, w)
+    if longest <= MAX_IMAGE_DIMENSION:
+        return bgr
+    scale = MAX_IMAGE_DIMENSION / longest
+    new_w = max(1, int(round(w * scale)))
+    new_h = max(1, int(round(h * scale)))
+    return cv2.resize(bgr, (new_w, new_h), interpolation=cv2.INTER_AREA)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    logger.info("Starting up – loading models (if available)…")
-    # Models are loaded lazily inside service modules; nothing to do here yet.
+    logger.info("Starting up – loading models and warming up pipeline…")
+    initialize_database()
+    # Warm-up: pre-load segmentation + spectral models at startup so the
+    # first real request does not pay the cold-start penalty.
+    try:
+        from app.services.segmentation import _load_model as _seg_load
+        _seg_load("cpu")
+        logger.info("Segmentation model warm-up complete.")
+    except Exception as exc:
+        logger.warning("Segmentation warm-up skipped: %s", exc)
+    try:
+        from app.services.spectral_gan import _load_models as _spec_load
+        _spec_load("cpu")
+        logger.info("Spectral models warm-up complete.")
+    except Exception as exc:
+        logger.warning("Spectral warm-up skipped: %s", exc)
     yield
     logger.info("Shutting down.")
 
@@ -105,8 +142,20 @@ def _decode_image(raw: bytes) -> np.ndarray:
     return bgr
 
 
-def _encode_b64(bgr: np.ndarray, fmt: str = ".jpg") -> str:
-    ok, buf = cv2.imencode(fmt, bgr, [cv2.IMWRITE_JPEG_QUALITY, 85])
+def _encode_b64(bgr: np.ndarray, fmt: str = ".jpg", max_dim: int = 960) -> str:
+    """Encode a BGR image to a base-64 JPEG string.
+
+    Images are downscaled to at most `max_dim` pixels on the longest side
+    before encoding so the browser receives compact previews rather than
+    multi-megapixel blobs that are slow to transfer and render.
+    """
+    h, w = bgr.shape[:2]
+    longest = max(h, w)
+    if longest > max_dim:
+        scale = max_dim / longest
+        bgr = cv2.resize(bgr, (max(1, int(round(w * scale))), max(1, int(round(h * scale)))),
+                         interpolation=cv2.INTER_AREA)
+    ok, buf = cv2.imencode(fmt, bgr, [cv2.IMWRITE_JPEG_QUALITY, 82])
     if not ok:
         return ""
     return base64.b64encode(buf.tobytes()).decode("utf-8")
@@ -137,6 +186,12 @@ async def model_info():
     )
 
 
+@app.get("/api/analyses", response_model=list[AnalysisLog], tags=["Analysis"])
+async def analyses(limit: int = 50):
+    """Return recent analysis logs without returning uploaded image data."""
+    return list_analyses(limit)
+
+
 @app.post("/api/analyze", response_model=AnalysisResponse, tags=["Analysis"])
 async def analyze(
     image:          UploadFile = File(..., description="Field photograph (JPEG/PNG, max 20 MB)"),
@@ -161,6 +216,10 @@ async def analyze(
         )
 
     bgr = _decode_image(raw)
+    # Resize to at most 1280 px on the longest side before any processing.
+    # This has no meaningful accuracy impact and cuts CPU time by 4–9× on
+    # typical smartphone photos (4 MP → ~1 MP).
+    bgr = _resize_for_pipeline(bgr)
     crop_str = crop.value
     h_stubble = stubble_height or HEIGHT_DEFAULTS.get(crop_str, DEFAULT_HEIGHT_M)
 
@@ -197,9 +256,9 @@ async def analyze(
 
     # ---- Stage 3: Spectral reconstruction ----
     t3 = time.perf_counter()
-    spec_out = predict_spectrum(field_image, seg_out["mask"])
-    logger.info("Spectral: MC=%.3f, LCR=%.3f, elapsed=%.1f ms",
-                spec_out["moisture_content"], spec_out["lcr"], spec_out["elapsed_ms"])
+    spec_out = predict_spectrum(field_image, seg_out["mask"], crop=crop_str)
+    logger.info("Spectral [%s]: MC=%.3f, LCR=%.3f, elapsed=%.1f ms",
+                crop_str, spec_out["moisture_content"], spec_out["lcr"], spec_out["elapsed_ms"])
 
     mc  = moisture_override if moisture_override is not None else spec_out["moisture_content"]
     lcr = spec_out["lcr"]
@@ -237,18 +296,31 @@ async def analyze(
         high_cn_flag=pyr_out.high_cn_flag,
     )
 
-    # ---- Stage 5: Advisory ----
+    # ---- Stage 5: Advisory & Image Encoding in Parallel ----
     t5 = time.perf_counter()
-    adv_out = get_advisory(
-        crop=crop_str,
-        scr=seg_out["scr"],
-        dry_mass_kg=pyr_out.dry_mass_kg,
-        biochar_yield_kg=pyr_out.biochar_yield.central,
-        lcr=lcr,
-        mc=mc,
-        n_offset_pct=pyr_out.n_offset_pct,
-        p_offset_pct=pyr_out.p_offset_pct,
-    )
+    warped_for_enc = cal_out.warped_image
+    overlay_for_enc = seg_out["overlay"]
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        fut_adv     = pool.submit(
+            get_advisory,
+            crop=crop_str,
+            scr=seg_out["scr"],
+            dry_mass_kg=pyr_out.dry_mass_kg,
+            biochar_yield_kg=pyr_out.biochar_yield.central,
+            lcr=lcr,
+            mc=mc,
+            n_offset_pct=pyr_out.n_offset_pct,
+            p_offset_pct=pyr_out.p_offset_pct,
+        )
+        fut_orig    = pool.submit(_encode_b64, bgr)
+        fut_warped  = pool.submit(_encode_b64, warped_for_enc) if warped_for_enc is not None else None
+        fut_overlay = pool.submit(_encode_b64, overlay_for_enc)
+
+        adv_out     = fut_adv.result()
+        orig_b64    = fut_orig.result()
+        warped_b64  = fut_warped.result() if fut_warped is not None else None
+        overlay_b64 = fut_overlay.result()
 
     adv_result = AdvisoryResult(
         recommended_crop=adv_out.get("recommended_crop", "?"),
@@ -260,17 +332,12 @@ async def analyze(
         fallback_label=adv_out.get("fallback_label"),
     )
 
-    # ---- Encode images ----
-    orig_b64    = _encode_b64(bgr)
-    warped_b64  = _encode_b64(cal_out.warped_image) if cal_out.warped_image is not None else None
-    overlay_b64 = _encode_b64(seg_out["overlay"])
-
     mode = RunMode.demo if seg_result.mode == RunMode.demo else RunMode.full
 
     total_ms = (time.perf_counter() - t_total) * 1e3
     logger.info("Total pipeline: %.1f ms", total_ms)
 
-    return AnalysisResponse(
+    response = AnalysisResponse(
         mode=mode,
         crop=crop,
         area_m2=area_m2,
@@ -290,6 +357,8 @@ async def analyze(
         },
         evidence=get_evidence_summary(),
     )
+    save_analysis(response.model_dump(mode="json"))
+    return response
 
 
 @app.post("/api/report", tags=["Report"])

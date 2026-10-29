@@ -29,13 +29,13 @@ try:
     import torch.optim as optim
     from torch.utils.data import DataLoader
     TORCH_OK = True
-except ImportError:
+except (ImportError, OSError):
     TORCH_OK = False
 
 try:
     import segmentation_models_pytorch as smp
     SMP_OK = True
-except ImportError:
+except (ImportError, OSError):
     SMP_OK = False
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,6 +44,45 @@ sys.path.insert(0, str(ROOT))
 from app.config import GLOBAL_SEED, CHECKPOINT_DIR
 
 SEEDS = [42, 123, 999]
+
+if not TORCH_OK:
+    raise SystemExit(
+        "PyTorch could not be loaded. Install a compatible PyTorch build or run "
+        "training in an environment without the Windows DLL application-control restriction."
+    )
+
+
+class VegetationMaskDataset:
+    """Loads prepared CropAndWeed image/mask pairs as binary vegetation masks."""
+    def __init__(self, split_dir: Path, image_size: int = 256):
+        self.image_paths = sorted((split_dir / "images").glob("*"))
+        self.mask_dir = split_dir / "masks"
+        self.image_size = image_size
+        self.image_paths = [
+            path for path in self.image_paths
+            if path.suffix.lower() in {".jpg", ".jpeg", ".png", ".bmp"}
+            and (self.mask_dir / f"{path.stem}.png").exists()
+        ]
+        if not self.image_paths:
+            raise RuntimeError(f"No prepared image/mask pairs found in {split_dir}")
+
+    def __len__(self):
+        return len(self.image_paths)
+
+    def __getitem__(self, index):
+        import cv2
+        import torch
+        image_path = self.image_paths[index]
+        image = cv2.imread(str(image_path), cv2.IMREAD_COLOR)
+        mask = cv2.imread(str(self.mask_dir / f"{image_path.stem}.png"), cv2.IMREAD_GRAYSCALE)
+        if image is None or mask is None:
+            raise RuntimeError(f"Could not read training pair for {image_path}")
+        image = cv2.resize(image, (self.image_size, self.image_size))
+        mask = cv2.resize(mask, (self.image_size, self.image_size), interpolation=cv2.INTER_NEAREST)
+        rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
+        tensor = torch.from_numpy(rgb.transpose(2, 0, 1))
+        tensor = (tensor - torch.tensor([0.485, 0.456, 0.406])[:, None, None]) / torch.tensor([0.229, 0.224, 0.225])[:, None, None]
+        return tensor, torch.from_numpy((mask > 0).astype(np.float32)[None])
 
 
 def set_seed(seed: int):
@@ -199,6 +238,9 @@ def main():
     parser.add_argument("--epochs",     type=int, default=50)
     parser.add_argument("--lr",         type=float, default=1e-4)
     parser.add_argument("--batch-size", type=int, default=8)
+    parser.add_argument("--image-size", type=int, default=256)
+    parser.add_argument("--encoder", choices=["resnet50", "mobilenet_v2"], default="resnet50")
+    parser.add_argument("--seeds", type=int, nargs="+", default=SEEDS)
     args = parser.parse_args()
 
     data_path = Path(args.data_dir)
@@ -217,17 +259,25 @@ def main():
 
     results = {}
 
-    for encoder in ["resnet50", "mobilenet_v2"]:
+    from torch.utils.data import DataLoader
+    train_ds = VegetationMaskDataset(data_path / "train", args.image_size)
+    val_ds = VegetationMaskDataset(data_path / "val", args.image_size)
+    train_loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True, num_workers=0)
+    val_loader = DataLoader(val_ds, batch_size=args.batch_size, shuffle=False, num_workers=0)
+
+    for encoder in [args.encoder]:
         results[encoder] = []
-        for seed in SEEDS:
+        for seed in args.seeds:
             print(f"\n=== {encoder}, seed={seed} ===")
-            # Loaders would be constructed from data_path; placeholder here.
-            train_loader = None  # TODO: replace with actual DataLoader
-            val_loader   = None
             dice = train_one_model(encoder, seed, args.epochs, args.lr,
                                    train_loader, val_loader, device, CHECKPOINT_DIR)
             results[encoder].append(dice)
         print(f"{encoder}: mean Dice = {np.mean(results[encoder]):.4f} ± {np.std(results[encoder]):.4f}")
+        if encoder == "resnet50":
+            best_path = CHECKPOINT_DIR / f"seg_{encoder}_seed{args.seeds[0]}.pt"
+            target_path = CHECKPOINT_DIR / "seg_resnet50.pt"
+            if best_path.exists():
+                best_path.replace(target_path)
 
     # Save results
     out_path = ROOT.parent / "docs" / "seg_results_raw.json"

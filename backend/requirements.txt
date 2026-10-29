@@ -18,9 +18,14 @@ numpy
 torch
 torchvision
 segmentation-models-pytorch
+ultralytics
+PyYAML
 
 # ---- Spectral / plotting ----
 matplotlib
+h5py
+kagglehub
+Pillow
 
 # ---- PDF generation ----
 reportlab

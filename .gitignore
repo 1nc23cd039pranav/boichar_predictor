@@ -1,1 +1,6 @@
 ﻿checkpoints/
+data/*.sqlite3
+backend/data/agro_hsr*/
+backend/data/cropandweed*/
+backend/data/roboflow*/
+yolo11n.pt

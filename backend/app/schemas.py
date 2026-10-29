@@ -132,3 +132,20 @@ class ModelInfoResponse(BaseModel):
         "See docs/results.md for actual measured values."
     )
     evidence: dict = Field(default_factory=dict)
+
+
+class AnalysisLog(BaseModel):
+    id: int
+    created_at: str
+    crop: CropType
+    area_m2: float
+    stubble_height_m: float
+    moisture_content: float
+    lcr: float
+    scr: float
+    dry_mass_kg: float
+    biochar_yield_kg: float
+    n_offset_pct: float
+    p_offset_pct: float
+    high_cn_flag: bool
+    mode: RunMode

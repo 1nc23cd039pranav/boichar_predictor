@@ -1,6 +1,6 @@
 # Evaluation Results
 
-> Generated: 2026-10-08 22:14
+> Generated: 2026-10-29 21:27
 
 > [!IMPORTANT]
 > **DEMO MODE**: No trained model weights are present. All segmentation and
@@ -38,8 +38,8 @@
 
 - Device: CPU (colour heuristic, demo mode)
 - Batch size: 1
-- Median latency: **2369.0 ms**
-- P90 latency: 3652.9 ms
+- Median latency: **1386.2 ms**
+- P90 latency: 1684.1 ms
 - Note: Warm-up excluded; median of 100 runs.
 - Paper target: 42–51 ms
 - Status: MISS (demo heuristic, not GPU model)

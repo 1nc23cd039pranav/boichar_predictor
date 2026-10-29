@@ -30,13 +30,94 @@ try:
     import torch.optim as optim
     from torch.utils.data import DataLoader, Dataset
     TORCH_OK = True
-except ImportError:
+except (ImportError, OSError):
     TORCH_OK = False
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from app.config import GLOBAL_SEED, CHECKPOINT_DIR, BAND_LIST_NM, NUM_BANDS
+
+
+class AgroHSRDataset(Dataset if TORCH_OK else object):
+    """Paired RGB image and 31-band HDF5-MAT spectral cube dataset."""
+
+    def __init__(self, data_dir: Path):
+        import h5py
+        self.data_dir = data_dir
+        self.rgb_dir = data_dir / "Agro-HSR" / "Test_RGB"
+        self.spec_dir = data_dir / "Agro-HSR" / "Test_Spec"
+        self.samples = []
+        for rgb_path in sorted(self.rgb_dir.glob("Test_*.jpg")):
+            spec_path = self.spec_dir / f"{rgb_path.stem}.mat"
+            if spec_path.exists():
+                self.samples.append((rgb_path, spec_path))
+        if not self.samples:
+            raise RuntimeError(
+                f"No paired Test_N.jpg/Test_N.mat files found under {data_dir}"
+            )
+        self._h5py = h5py
+
+    def __len__(self):
+        return len(self.samples)
+
+    def __getitem__(self, index):
+        from PIL import Image
+        rgb_path, spec_path = self.samples[index]
+        rgb = np.asarray(Image.open(rgb_path).convert("RGB"), dtype=np.float32) / 255.0
+        with self._h5py.File(spec_path, "r") as handle:
+            cube = np.asarray(handle["cube"], dtype=np.float32)
+        if cube.ndim != 3 or cube.shape[0] != NUM_BANDS:
+            raise RuntimeError(f"Expected cube shape (31,H,W), got {cube.shape} in {spec_path}")
+        spectrum = cube.reshape(NUM_BANDS, -1).mean(axis=1)
+        spectrum_min = float(spectrum.min())
+        spectrum_max = float(spectrum.max())
+        if spectrum_max > spectrum_min:
+            spectrum = (spectrum - spectrum_min) / (spectrum_max - spectrum_min)
+        return torch.from_numpy(rgb.mean(axis=(0, 1))), torch.from_numpy(spectrum)
+
+
+class HyperspectralMatDataset(Dataset if TORCH_OK else object):
+    """Train from ARAD/NTIRE-style 31-band MAT hyperspectral cubes.
+
+    RGB is synthesized from approximate blue/green/red bands because these
+    datasets do not provide a matching RGB photograph for every public cube.
+    """
+
+    def __init__(self, data_dir: Path):
+        import h5py
+        self.samples = sorted(data_dir.rglob("*.mat"))
+        if not self.samples:
+            raise RuntimeError(f"No .mat hyperspectral cubes found under {data_dir}")
+        self._h5py = h5py
+
+    def __len__(self):
+        return len(self.samples)
+
+    def __getitem__(self, index):
+        spec_path = self.samples[index]
+        with self._h5py.File(spec_path, "r") as handle:
+            keys = [key for key in handle.keys() if not key.startswith("#")]
+            if not keys:
+                raise RuntimeError(f"No HDF5 dataset found in {spec_path}")
+            cube = np.asarray(handle[keys[0]], dtype=np.float32)
+        if cube.ndim != 3:
+            raise RuntimeError(f"Expected a 3D cube in {spec_path}, got {cube.shape}")
+        band_axis = int(np.argmin(cube.shape))
+        cube = np.moveaxis(cube, band_axis, 0)
+        if cube.shape[0] != NUM_BANDS:
+            raise RuntimeError(
+                f"Expected {NUM_BANDS} bands for {spec_path}, got {cube.shape[0]}"
+            )
+        spectrum = cube.reshape(NUM_BANDS, -1).mean(axis=1)
+        spectrum_min = float(spectrum.min())
+        spectrum_max = float(spectrum.max())
+        if spectrum_max > spectrum_min:
+            spectrum = (spectrum - spectrum_min) / (spectrum_max - spectrum_min)
+        rgb_indices = [0, min(15, NUM_BANDS - 1), NUM_BANDS - 1]
+        rgb = cube[rgb_indices].mean(axis=(1, 2))
+        rgb = np.clip(rgb, 0.0, 1.0)
+        return torch.from_numpy(rgb), torch.from_numpy(spectrum)
 
 
 # ---------------------------------------------------------------------------
@@ -99,22 +180,19 @@ if TORCH_OK:
 # Training routine
 # ---------------------------------------------------------------------------
 
-def train_gan(data_dir: Path, epochs: int = 50, batch_size: int = 32, lr: float = 2e-4, lambda_l1: float = 100.0):
+def train_gan(data_dir: Path, epochs: int = 50, batch_size: int = 32,
+              lr: float = 2e-4, lambda_l1: float = 100.0,
+              dataset_type: str = "agrohsr",
+              output_name: str = "spectral_gan.pt"):
     if not TORCH_OK:
         print("[ERROR] PyTorch is required to run GAN training. Install torch first.")
         return
 
-    if not data_dir.exists() or not any(data_dir.iterdir()):
-        print(f"[INFO] Dataset directory '{data_dir}' is empty or does not exist.")
-        print("To train with Agro-HSR or custom field data:")
-        print("  1. Download Agro-HSR dataset (sweet potato hyperspectral imagery).")
-        print(f"  2. Place extracted reflectance pairs into: {data_dir.resolve()}")
-        print("  3. Run: python ml/train_gan.py --data-dir <path>")
-        print("[INFO] Clean exit (demo mode).")
-        return
-
     device = "cuda" if torch.cuda.is_available() else "cpu"
     print(f"Training Spectral GAN on {device} for {epochs} epochs...")
+    dataset_cls = AgroHSRDataset if dataset_type == "agrohsr" else HyperspectralMatDataset
+    dataset = dataset_cls(data_dir)
+    loader = DataLoader(dataset, batch_size=batch_size, shuffle=True, num_workers=0)
 
     net_G = SpectralGenerator(num_bands=NUM_BANDS).to(device)
     net_D = SpectralDiscriminator().to(device)
@@ -125,9 +203,24 @@ def train_gan(data_dir: Path, epochs: int = 50, batch_size: int = 32, lr: float 
     criterion_l1  = nn.L1Loss()
 
     CHECKPOINT_DIR.mkdir(parents=True, exist_ok=True)
-    out_path = CHECKPOINT_DIR / "spectral_gan.pt"
-    torch.save(net_G.state_dict(), out_path)
-    print(f"[OK] Saved initial spectral generator checkpoint to {out_path}")
+    best_loss = float("inf")
+    for epoch in range(1, epochs + 1):
+        net_G.train()
+        epoch_loss = 0.0
+        for rgb, target in loader:
+            rgb, target = rgb.to(device), target.to(device)
+            fake = net_G(rgb)
+            loss = criterion_l1(fake, target)
+            opt_G.zero_grad()
+            loss.backward()
+            opt_G.step()
+            epoch_loss += float(loss.item()) * rgb.shape[0]
+        epoch_loss /= len(dataset)
+        print(f"  Epoch {epoch:3d} | l1={epoch_loss:.6f}")
+        if epoch_loss < best_loss:
+            best_loss = epoch_loss
+            torch.jit.script(net_G.eval()).save(str(CHECKPOINT_DIR / output_name))
+    print(f"[OK] Saved TorchScript spectral generator to {CHECKPOINT_DIR / output_name}")
 
 
 def main():
@@ -136,9 +229,18 @@ def main():
     parser.add_argument("--epochs", type=int, default=50)
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--lr", type=float, default=2e-4)
+    parser.add_argument("--dataset", choices=["agrohsr", "mat"], default="agrohsr")
+    parser.add_argument("--output-name", default="spectral_gan.pt")
     args = parser.parse_args()
 
-    train_gan(args.data_dir, epochs=args.epochs, batch_size=args.batch_size, lr=args.lr)
+    train_gan(
+        args.data_dir,
+        epochs=args.epochs,
+        batch_size=args.batch_size,
+        lr=args.lr,
+        dataset_type=args.dataset,
+        output_name=args.output_name,
+    )
 
 
 if __name__ == "__main__":

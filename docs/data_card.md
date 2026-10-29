@@ -35,16 +35,56 @@ Because physical laboratory equipment (spectroradiometer, drying ovens, retort b
 
 ### CropAndWeed Download:
 1. Download CropAndWeed images and labels from the official repository.
-2. Place RGB images into `data/crop_and_weed/images/` and masks into `data/crop_and_weed/masks/`.
-3. Run training:
+2. Run the repository's `cnw/setup.py` and place the extracted dataset under
+   `backend/data/cropandweed/`.
+3. Convert semantic masks into binary standing-vegetation masks:
    ```bash
-   python backend/ml/train_seg.py --data-dir data/crop_and_weed
+   cd backend
+   python ml/prepare_cropandweed.py --source-dir data/cropandweed
    ```
+4. Run vegetation pretraining:
+   ```bash
+   python ml/train_seg.py --data-dir data/cropandweed_processed --epochs 30
+   ```
+The resulting `checkpoints/seg_resnet50.pt` is a CropAndWeed vegetation proxy
+checkpoint. It is not trained on post-harvest residue and must not be reported
+as residue-model validation.
 
 ### Agro-HSR Download:
-1. Download Agro-HSR hyperspectral cubes.
-2. Extract reflectance data into `data/agro_hsr/`.
-3. Run GAN training:
+1. Download the Kaggle dataset (the current version is approximately 8.25 GB):
    ```bash
-   python backend/ml/train_gan.py --data-dir data/agro_hsr
+   cd backend
+   python -c "import kagglehub; print(kagglehub.dataset_download('rifatsayeed/agrohsr', output_dir='data/agro_hsr'))"
    ```
+2. Verify paired files exist under `data/agro_hsr/Agro-HSR/Test_RGB/` and
+   `data/agro_hsr/Agro-HSR/Test_Spec/`.
+3. Run spectral training:
+   ```bash
+   python ml/train_gan.py --data-dir data/agro_hsr --epochs 40
+   ```
+The trainer reads each HDF5 MATLAB cube (`cube`, shape `31 × H × W`),
+averages the cube spatially, and trains the RGB-to-31-band generator. It saves
+the TorchScript model at `checkpoints/spectral_gan.pt`.
+
+### ARAD_1K / NTIRE-style MAT cubes
+
+ARAD_1K provides public 31-band cubes over approximately 400–700 nm. The
+dataset requires registration through CodaLab; it is not downloaded by this
+repository. NTIRE spectral-recovery data uses a similar MAT-cube workflow.
+After extracting either dataset into a directory containing `.mat` files, run:
+
+```bash
+cd backend
+python ml/train_gan.py \
+  --dataset mat \
+  --data-dir data/arad_1k \
+  --output-name spectral_arad_400_700.pt \
+  --epochs 40
+```
+
+The MAT adapter synthesizes RGB inputs from three approximate bands and trains
+against the mean spectral signature of each cube. Because ARAD_1K covers
+400–700 nm rather than the app's 400–1000 nm target, its checkpoint is saved
+separately and is **not** loaded by the production API. It is a pretraining
+artifact only; a wavelength-compatible fine-tuning set is required before
+wiring it into the app.
