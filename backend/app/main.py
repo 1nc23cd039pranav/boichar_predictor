@@ -19,6 +19,7 @@ from __future__ import annotations
 import base64
 import io
 import logging
+import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
@@ -121,9 +122,7 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173",
-                   "http://localhost:5180", "http://127.0.0.1:5180",
-                   "http://localhost:3000", "http://127.0.0.1:3000"],
+    allow_origins=["*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -296,31 +295,18 @@ async def analyze(
         high_cn_flag=pyr_out.high_cn_flag,
     )
 
-    # ---- Stage 5: Advisory & Image Encoding in Parallel ----
+    # ---- Stage 5: Advisory ----
     t5 = time.perf_counter()
-    warped_for_enc = cal_out.warped_image
-    overlay_for_enc = seg_out["overlay"]
-
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        fut_adv     = pool.submit(
-            get_advisory,
-            crop=crop_str,
-            scr=seg_out["scr"],
-            dry_mass_kg=pyr_out.dry_mass_kg,
-            biochar_yield_kg=pyr_out.biochar_yield.central,
-            lcr=lcr,
-            mc=mc,
-            n_offset_pct=pyr_out.n_offset_pct,
-            p_offset_pct=pyr_out.p_offset_pct,
-        )
-        fut_orig    = pool.submit(_encode_b64, bgr)
-        fut_warped  = pool.submit(_encode_b64, warped_for_enc) if warped_for_enc is not None else None
-        fut_overlay = pool.submit(_encode_b64, overlay_for_enc)
-
-        adv_out     = fut_adv.result()
-        orig_b64    = fut_orig.result()
-        warped_b64  = fut_warped.result() if fut_warped is not None else None
-        overlay_b64 = fut_overlay.result()
+    adv_out = get_advisory(
+        crop=crop_str,
+        scr=seg_out["scr"],
+        dry_mass_kg=pyr_out.dry_mass_kg,
+        biochar_yield_kg=pyr_out.biochar_yield.central,
+        lcr=lcr,
+        mc=mc,
+        n_offset_pct=pyr_out.n_offset_pct,
+        p_offset_pct=pyr_out.p_offset_pct,
+    )
 
     adv_result = AdvisoryResult(
         recommended_crop=adv_out.get("recommended_crop", "?"),
@@ -331,6 +317,17 @@ async def analyze(
         ai_generated=adv_out.get("ai_generated", False),
         fallback_label=adv_out.get("fallback_label"),
     )
+
+    # ---- Encode images in parallel (each is independent) ----
+    warped_for_enc = cal_out.warped_image
+    overlay_for_enc = seg_out["overlay"]
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        fut_orig    = pool.submit(_encode_b64, bgr)
+        fut_warped  = pool.submit(_encode_b64, warped_for_enc) if warped_for_enc is not None else None
+        fut_overlay = pool.submit(_encode_b64, overlay_for_enc)
+        orig_b64    = fut_orig.result()
+        warped_b64  = fut_warped.result() if fut_warped is not None else None
+        overlay_b64 = fut_overlay.result()
 
     mode = RunMode.demo if seg_result.mode == RunMode.demo else RunMode.full
 

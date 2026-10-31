@@ -16,6 +16,7 @@ from dotenv import load_dotenv
 ROOT_DIR: Path = Path(__file__).resolve().parents[2]
 CHECKPOINT_DIR: Path = ROOT_DIR / "checkpoints"
 DATA_DIR: Path = ROOT_DIR / "data"
+DATA_DIR.mkdir(parents=True, exist_ok=True)
 DATABASE_PATH: Path = Path(os.getenv("DATABASE_PATH", str(DATA_DIR / "analysis.sqlite3")))
 
 # ---------------------------------------------------------------------------
@@ -24,7 +25,7 @@ DATABASE_PATH: Path = Path(os.getenv("DATABASE_PATH", str(DATA_DIR / "analysis.s
 load_dotenv(ROOT_DIR / ".env")
 
 GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
-GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite")
+GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-3.5-flash")
 
 # ---------------------------------------------------------------------------
 # Reference card

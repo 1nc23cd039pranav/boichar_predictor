@@ -1,10 +1,27 @@
 /**
  * api.ts - API client for the backend.
+ * Supports both VITE_API_URL and VITE_BACKEND_URL with automatic trailing slash removal.
  */
 
 import type { AnalysisResponse } from '../types/analysis';
 
-const API_BASE = import.meta.env.VITE_API_URL ?? 'http://localhost:8000';
+// Accept either VITE_API_URL or VITE_BACKEND_URL, and strip any trailing slash
+const rawBase = (
+  import.meta.env.VITE_API_URL ||
+  import.meta.env.VITE_BACKEND_URL ||
+  'http://localhost:8000'
+).trim();
+
+export const API_BASE = rawBase.replace(/\/+$/, '');
+
+function formatFetchError(err: unknown): Error {
+  if (err instanceof TypeError && err.message.toLowerCase().includes('fetch')) {
+    return new Error(
+      `Failed to connect to backend (${API_BASE}). If your backend is on Render free tier, it may take 40–60 seconds to wake up. Please check your backend URL and try again.`
+    );
+  }
+  return err instanceof Error ? err : new Error(String(err));
+}
 
 export async function analyzeField(params: {
   image: File;
@@ -20,10 +37,15 @@ export async function analyzeField(params: {
   if (params.stubble_height != null)    form.append('stubble_height', String(params.stubble_height));
   if (params.moisture_override != null) form.append('moisture_override', String(params.moisture_override));
 
-  const res = await fetch(`${API_BASE}/api/analyze`, {
-    method: 'POST',
-    body: form,
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}/api/analyze`, {
+      method: 'POST',
+      body: form,
+    });
+  } catch (err) {
+    throw formatFetchError(err);
+  }
 
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: res.statusText }));
@@ -33,11 +55,16 @@ export async function analyzeField(params: {
 }
 
 export async function downloadReport(analysis: AnalysisResponse): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/report`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ analysis, include_spectral_chart: true }),
-  });
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}/api/report`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ analysis, include_spectral_chart: true }),
+    });
+  } catch (err) {
+    throw formatFetchError(err);
+  }
 
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: res.statusText }));
@@ -54,6 +81,10 @@ export async function downloadReport(analysis: AnalysisResponse): Promise<void> 
 }
 
 export async function checkHealth(): Promise<{ status: string; version: string }> {
-  const res = await fetch(`${API_BASE}/health`);
-  return res.json();
+  try {
+    const res = await fetch(`${API_BASE}/health`);
+    return await res.json();
+  } catch (err) {
+    throw formatFetchError(err);
+  }
 }

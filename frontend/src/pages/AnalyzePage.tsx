@@ -44,6 +44,7 @@ export const AnalyzePage: React.FC = () => {
   // Animated pipeline progress during loading
   useEffect(() => {
     let timerInterval: ReturnType<typeof setInterval>;
+    let stepInterval: ReturnType<typeof setInterval>;
 
     if (pageState === 'loading') {
       setActiveStep(0);
@@ -51,26 +52,18 @@ export const AnalyzePage: React.FC = () => {
 
       const startTime = Date.now();
       timerInterval = setInterval(() => {
-        const elapsed = (Date.now() - startTime) / 1000;
-        setElapsedSecs(Math.floor(elapsed));
+        setElapsedSecs(Math.floor((Date.now() - startTime) / 1000));
+      }, 250);
 
-        // Realistically pace steps according to actual ML pipeline profile
-        if (elapsed < 0.9) {
-          setActiveStep(0); // Calibration & Perspective
-        } else if (elapsed < 2.8) {
-          setActiveStep(1); // Deep Residue Segmentation
-        } else if (elapsed < 3.8) {
-          setActiveStep(2); // Hyperspectral Profile
-        } else if (elapsed < 4.6) {
-          setActiveStep(3); // Pyrolysis Thermodynamics
-        } else {
-          setActiveStep(4); // Agronomic Rotation Plan
-        }
-      }, 200);
+      // Advance through pipeline steps smoothly to show progress
+      stepInterval = setInterval(() => {
+        setActiveStep((prev) => (prev < PIPELINE_STEPS.length - 1 ? prev + 1 : prev));
+      }, 700);
     }
 
     return () => {
       clearInterval(timerInterval);
+      clearInterval(stepInterval);
     };
   }, [pageState]);
 
