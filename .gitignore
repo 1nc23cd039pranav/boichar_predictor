@@ -19,7 +19,11 @@ data/*.sqlite3
 backend/data/*.sqlite3
 demo_report.pdf
 data/
-backend/data/
+!backend/data/
+backend/data/*
+!backend/data/splits/
+backend/data/splits/*
+!backend/data/splits/*.json
 runs/
 __pycache__/
 *.pyc
