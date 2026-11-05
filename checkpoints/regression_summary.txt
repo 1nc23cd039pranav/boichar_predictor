@@ -1,2 +1,0 @@
-Random Forest R2: 0.6134, MAE: 2504.97
-Gradient Boosting R2: 0.6902, MAE: 2122.39

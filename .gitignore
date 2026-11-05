@@ -19,6 +19,7 @@ data/*.sqlite3
 backend/data/*.sqlite3
 demo_report.pdf
 data/
+backend/data/
 runs/
 __pycache__/
 *.pyc
