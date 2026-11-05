@@ -16,11 +16,6 @@ interface Props {
   onSubmit: (params: {
     image: File;
     crop: CropType;
-    area_m2: number;
-    stubble_height?: number;
-    moisture_override?: number;
-    pyrolysis_temperature_c?: number;
-    kiln_type?: 'retort' | 'kontiki' | 'batch';
   }) => void;
   loading: boolean;
   onCancel?: () => void;
@@ -164,11 +159,6 @@ export const CaptureUploader: React.FC<Props> = ({ onSubmit, loading, onCancel }
   const [imgDimensions, setImgDimensions] = useState<{ w: number; h: number } | null>(null);
   const [dragging, setDragging] = useState(false);
   const [crop, setCrop] = useState<CropType>('wheat');
-  const [area, setArea] = useState<string>('1.0');
-  const [height, setHeight] = useState<string>('');
-  const [moisture, setMoisture] = useState<string>('');
-  const [temperature, setTemperature] = useState<string>('500');
-  const [kilnType, setKilnType] = useState<'retort' | 'kontiki' | 'batch'>('retort');
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [showGuide, setShowGuide] = useState(false);
   const [presetLoading, setPresetLoading] = useState(false);
@@ -200,7 +190,6 @@ export const CaptureUploader: React.FC<Props> = ({ onSubmit, loading, onCancel }
   const handlePresetSelect = async (selectedCrop: CropType) => {
     setPresetLoading(true);
     setCrop(selectedCrop);
-    setHeight(String(CROP_METADATA[selectedCrop].stubbleDefault));
     try {
       const sampleFile = await createSyntheticFieldFile(selectedCrop);
       acceptFile(sampleFile);
@@ -239,18 +228,6 @@ export const CaptureUploader: React.FC<Props> = ({ onSubmit, loading, onCancel }
   const validate = (): boolean => {
     const e: Record<string, string> = {};
     if (!file) e.file = 'Please upload or capture a crop residue photograph.';
-    const a = parseFloat(area);
-    if (isNaN(a) || a <= 0) e.area = 'Area must be a positive number.';
-    if (a > 10000) e.area = 'Area cannot exceed 10,000 m².';
-    if (height) {
-      const h = parseFloat(height);
-      if (isNaN(h) || h <= 0) e.height = 'Stubble height must be a positive number.';
-      if (h > 5.0) e.height = 'Stubble height cannot exceed 5 m.';
-    }
-    if (moisture) {
-      const m = parseFloat(moisture);
-      if (isNaN(m) || m < 0 || m >= 1) e.moisture = 'Moisture must be in [0, 1).';
-    }
     setErrors(e);
     return Object.keys(e).length === 0;
   };
@@ -261,11 +238,6 @@ export const CaptureUploader: React.FC<Props> = ({ onSubmit, loading, onCancel }
     onSubmit({
       image: file,
       crop,
-      area_m2: parseFloat(area),
-      stubble_height: height ? parseFloat(height) : CROP_METADATA[crop].stubbleDefault,
-      moisture_override: moisture ? parseFloat(moisture) : undefined,
-      pyrolysis_temperature_c: parseFloat(temperature),
-      kiln_type: kilnType,
     });
   };
 
@@ -290,7 +262,6 @@ export const CaptureUploader: React.FC<Props> = ({ onSubmit, loading, onCancel }
                 className={`crop-card ${isSelected ? 'crop-card--selected' : ''}`}
                 onClick={() => {
                   setCrop(cKey);
-                  if (!height) setHeight(String(meta.stubbleDefault));
                 }}
               >
                 <div className="crop-card__header">
@@ -479,101 +450,7 @@ export const CaptureUploader: React.FC<Props> = ({ onSubmit, loading, onCancel }
         )}
       </div>
 
-      {/* 4. Form Parameter Inputs */}
-      <div className="form-grid-3">
-        <div className="field">
-          <label htmlFor="area-input" className="field__label">
-            Field Plot Area (m²)
-            <span className="field__hint" style={{ display: 'inline', marginLeft: 4 }}>required</span>
-          </label>
-          <div className="field__input-wrap">
-            <input
-              id="area-input"
-              type="number"
-              className="field__input"
-              value={area}
-              onChange={e => setArea(e.target.value)}
-              min="0.01"
-              max="10000"
-              step="0.01"
-              placeholder="1.0"
-              aria-describedby={errors.area ? 'area-error' : undefined}
-            />
-            <span className="field__suffix">m²</span>
-          </div>
-          {errors.area && <div id="area-error" className="field__error" role="alert">{errors.area}</div>}
-        </div>
-
-        <div className="field">
-          <label htmlFor="height-input" className="field__label">
-            Stubble Height (m)
-            <span className="field__hint" style={{ display: 'inline', marginLeft: 4 }}>
-              default: {(CROP_METADATA[crop].stubbleDefault * 100).toFixed(0)} cm
-            </span>
-          </label>
-          <div className="field__input-wrap">
-            <input
-              id="height-input"
-              type="number"
-              className="field__input"
-              value={height}
-              onChange={e => setHeight(e.target.value)}
-              min="0.01"
-              max="5.0"
-              step="0.01"
-              placeholder={String(CROP_METADATA[crop].stubbleDefault)}
-              aria-describedby={errors.height ? 'height-error' : undefined}
-            />
-            <span className="field__suffix">m</span>
-          </div>
-          {errors.height && <div id="height-error" className="field__error" role="alert">{errors.height}</div>}
-        </div>
-
-        <div className="field">
-          <label htmlFor="moisture-input" className="field__label">
-            Moisture Override
-            <span className="field__hint" style={{ display: 'inline', marginLeft: 4 }}>optional</span>
-          </label>
-          <div className="field__input-wrap">
-            <input
-              id="moisture-input"
-              type="number"
-              className="field__input"
-              value={moisture}
-              onChange={e => setMoisture(e.target.value)}
-              min="0"
-              max="0.99"
-              step="0.01"
-              placeholder="Auto-estimate (970nm)"
-              aria-describedby={errors.moisture ? 'moisture-error' : undefined}
-            />
-            <span className="field__suffix">ratio</span>
-          </div>
-          {errors.moisture && <div id="moisture-error" className="field__error" role="alert">{errors.moisture}</div>}
-        </div>
-        <div className="field">
-          <label htmlFor="temperature-input" className="field__label">
-            Pyrolysis Temperature
-            <span className="field__hint" style={{ display: 'inline', marginLeft: 4 }}>scenario</span>
-          </label>
-          <div className="field__input-wrap">
-            <input id="temperature-input" type="number" className="field__input" value={temperature}
-              onChange={e => setTemperature(e.target.value)} min="300" max="800" step="10" />
-            <span className="field__suffix">°C</span>
-          </div>
-        </div>
-        <div className="field">
-          <label htmlFor="kiln-input" className="field__label">Kiln Type</label>
-          <select id="kiln-input" className="field__input" value={kilnType}
-            onChange={e => setKilnType(e.target.value as 'retort' | 'kontiki' | 'batch')}>
-            <option value="retort">Retort</option>
-            <option value="kontiki">Kon-Tiki</option>
-            <option value="batch">Batch kiln</option>
-          </select>
-        </div>
-      </div>
-
-      {/* 5. Submit Action */}
+      {/* Submit Action */}
       <div className="cluster" style={{ justifyContent: 'flex-start', paddingTop: 'var(--sp-2)' }}>
         <button
           type="submit"
