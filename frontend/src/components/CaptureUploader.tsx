@@ -19,6 +19,8 @@ interface Props {
     area_m2: number;
     stubble_height?: number;
     moisture_override?: number;
+    pyrolysis_temperature_c?: number;
+    kiln_type?: 'retort' | 'kontiki' | 'batch';
   }) => void;
   loading: boolean;
   onCancel?: () => void;
@@ -165,10 +167,13 @@ export const CaptureUploader: React.FC<Props> = ({ onSubmit, loading, onCancel }
   const [area, setArea] = useState<string>('1.0');
   const [height, setHeight] = useState<string>('');
   const [moisture, setMoisture] = useState<string>('');
+  const [temperature, setTemperature] = useState<string>('500');
+  const [kilnType, setKilnType] = useState<'retort' | 'kontiki' | 'batch'>('retort');
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [showGuide, setShowGuide] = useState(false);
   const [presetLoading, setPresetLoading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
 
   const acceptFile = useCallback((f: File) => {
     if (!f.type.match(/^image\/(jpeg|png|jpg)$/)) {
@@ -226,6 +231,11 @@ export const CaptureUploader: React.FC<Props> = ({ onSubmit, loading, onCancel }
     if (f) acceptFile(f);
   };
 
+  const handleCameraCapture = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    cameraInputRef.current?.click();
+  };
+
   const validate = (): boolean => {
     const e: Record<string, string> = {};
     if (!file) e.file = 'Please upload or capture a crop residue photograph.';
@@ -254,6 +264,8 @@ export const CaptureUploader: React.FC<Props> = ({ onSubmit, loading, onCancel }
       area_m2: parseFloat(area),
       stubble_height: height ? parseFloat(height) : CROP_METADATA[crop].stubbleDefault,
       moisture_override: moisture ? parseFloat(moisture) : undefined,
+      pyrolysis_temperature_c: parseFloat(temperature),
+      kiln_type: kilnType,
     });
   };
 
@@ -361,14 +373,24 @@ export const CaptureUploader: React.FC<Props> = ({ onSubmit, loading, onCancel }
                     {imgDimensions && ` · ${imgDimensions.w} × ${imgDimensions.h} px`}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  className="btn btn--outline btn--sm"
-                  onClick={handleClearFile}
-                  title="Remove image and choose another"
-                >
-                  Change Photo
-                </button>
+                <div className="upload-preview-actions">
+                  <button
+                    type="button"
+                    className="btn btn--outline btn--sm"
+                    onClick={handleCameraCapture}
+                    title="Take a new photo with the camera"
+                  >
+                    Retake
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn--outline btn--sm"
+                    onClick={handleClearFile}
+                    title="Remove image and choose another"
+                  >
+                    Change Photo
+                  </button>
+                </div>
               </div>
             </div>
           ) : (
@@ -385,6 +407,28 @@ export const CaptureUploader: React.FC<Props> = ({ onSubmit, loading, onCancel }
               <div className="upload-zone__subtitle">
                 JPEG or PNG, up to 20 MB · Works with smartphone captures · ID-1 card auto-detected
               </div>
+              <div className="upload-zone__actions">
+                <button
+                  type="button"
+                  className="btn btn--primary"
+                  onClick={handleCameraCapture}
+                  disabled={loading || presetLoading}
+                >
+                  <span aria-hidden="true">📷</span>
+                  Take photo
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--outline"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    fileInputRef.current?.click();
+                  }}
+                  disabled={loading || presetLoading}
+                >
+                  Choose from device
+                </button>
+              </div>
             </div>
           )}
 
@@ -393,10 +437,18 @@ export const CaptureUploader: React.FC<Props> = ({ onSubmit, loading, onCancel }
             type="file"
             id="field-image-input"
             accept="image/jpeg,image/png,image/jpg"
-            capture="environment"
             onChange={onFileChange}
             style={{ display: 'none' }}
             aria-label="Select field image"
+          />
+          <input
+            ref={cameraInputRef}
+            type="file"
+            accept="image/jpeg,image/png,image/jpg"
+            capture="environment"
+            onChange={onFileChange}
+            style={{ display: 'none' }}
+            aria-label="Take field photo with camera"
           />
         </div>
         {errors.file && <div className="field__error" role="alert">{errors.file}</div>}
@@ -497,6 +549,26 @@ export const CaptureUploader: React.FC<Props> = ({ onSubmit, loading, onCancel }
             <span className="field__suffix">ratio</span>
           </div>
           {errors.moisture && <div id="moisture-error" className="field__error" role="alert">{errors.moisture}</div>}
+        </div>
+        <div className="field">
+          <label htmlFor="temperature-input" className="field__label">
+            Pyrolysis Temperature
+            <span className="field__hint" style={{ display: 'inline', marginLeft: 4 }}>scenario</span>
+          </label>
+          <div className="field__input-wrap">
+            <input id="temperature-input" type="number" className="field__input" value={temperature}
+              onChange={e => setTemperature(e.target.value)} min="300" max="800" step="10" />
+            <span className="field__suffix">°C</span>
+          </div>
+        </div>
+        <div className="field">
+          <label htmlFor="kiln-input" className="field__label">Kiln Type</label>
+          <select id="kiln-input" className="field__input" value={kilnType}
+            onChange={e => setKilnType(e.target.value as 'retort' | 'kontiki' | 'batch')}>
+            <option value="retort">Retort</option>
+            <option value="kontiki">Kon-Tiki</option>
+            <option value="batch">Batch kiln</option>
+          </select>
         </div>
       </div>
 

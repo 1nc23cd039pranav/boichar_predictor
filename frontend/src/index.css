@@ -738,6 +738,20 @@ a:hover { color: var(--accent-dark); }
   font-size: var(--text-sm);
 }
 
+.upload-zone__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--sp-3);
+  margin-top: var(--sp-4);
+}
+
+.upload-preview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
 .nav__brand {
   display: inline-flex;
   align-items: center;
@@ -757,6 +771,16 @@ a:hover { color: var(--accent-dark); }
   font-weight: 600;
 }
 
+.nav__mark svg {
+  width: 1.15rem;
+  height: 1.15rem;
+}
+
+.nav__brand-muted {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
 .nav__status {
   display: inline-flex;
   align-items: center;
@@ -773,6 +797,129 @@ a:hover { color: var(--accent-dark); }
   box-shadow: 0 0 0 3px var(--success-bg);
 }
 
+/* Shadcn-inspired primitives: neutral surfaces, subtle borders, and clear states. */
+.ui-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-lg);
+}
+
+.ui-card__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-4);
+}
+
+.ui-badge {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  padding: 0.2rem 0.6rem;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.ui-badge--default {
+  background: var(--accent);
+  color: #fff;
+}
+
+.ui-badge--secondary {
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+}
+
+.ui-badge--outline {
+  border-color: var(--border);
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.ui-badge--success {
+  background: var(--success-bg);
+  border-color: #cfe5d6;
+  color: var(--success);
+}
+
+.ui-badge--warning {
+  background: var(--warn-bg);
+  border-color: #f0d98a;
+  color: var(--warn);
+}
+
+.ui-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  min-height: 2.5rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  padding: 0.55rem 1rem;
+  background: var(--accent);
+  color: #fff;
+  cursor: pointer;
+  font: 500 var(--text-sm)/1.2 var(--font-sans);
+  text-decoration: none;
+  transition: background-color var(--dur) var(--ease), border-color var(--dur) var(--ease),
+    color var(--dur) var(--ease), transform var(--dur) var(--ease);
+}
+
+.ui-button:hover:not(:disabled) {
+  background: var(--accent-dark);
+  transform: translateY(-1px);
+}
+
+.ui-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.ui-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.ui-button--outline {
+  border-color: var(--border);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+.ui-button--outline:hover:not(:disabled) {
+  background: var(--bg-subtle);
+  border-color: var(--text-muted);
+}
+
+.ui-button--ghost {
+  background: transparent;
+  color: var(--accent);
+}
+
+.ui-button--ghost:hover:not(:disabled) {
+  background: var(--accent-light);
+}
+
+.btn--compact {
+  min-height: 2rem;
+  padding: 0.35rem 0.75rem;
+  font-size: var(--text-xs);
+}
+
+@media (max-width: 640px) {
+  .nav__brand-muted { display: none; }
+  .nav__status .ui-badge { padding-inline: 0.45rem; }
+  .analysis-form-card {
+    border-radius: var(--radius);
+    box-shadow: 0 1rem 2.5rem rgba(55, 64, 51, 0.07);
+  }
+}
+
 @media (max-width: 640px) {
   .container { padding: 0 var(--sp-4); }
   .nav__inner { height: 56px; }
@@ -783,6 +930,14 @@ a:hover { color: var(--accent-dark); }
   .analysis-form-card__intro { flex-direction: column; }
   .analysis-form-card__required { text-align: left; }
   .upload-zone { padding: var(--sp-8) var(--sp-4); }
+  .upload-zone__actions,
+  .upload-preview-actions {
+    width: 100%;
+  }
+  .upload-zone__actions .btn,
+  .upload-preview-actions .btn {
+    flex: 1 1 100%;
+  }
   .analysis-form-card .cluster { width: 100%; }
   .analysis-form-card .cluster .btn { flex: 1; }
   .footer { margin-top: var(--sp-8); }

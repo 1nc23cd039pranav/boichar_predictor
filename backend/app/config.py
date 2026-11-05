@@ -26,6 +26,19 @@ load_dotenv(ROOT_DIR / ".env")
 
 GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
 GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-3.5-flash")
+CORS_ORIGINS: list[str] = [
+    origin.strip()
+    for origin in os.getenv(
+        "CORS_ORIGINS",
+        "http://localhost:5173,http://localhost:5180",
+    ).split(",")
+    if origin.strip()
+]
+
+# Screening assumptions, not laboratory constants or carbon-credit methodology.
+BIOCHAR_CARBON_FRACTION: float = 0.70
+STABLE_CARBON_FRACTION: float = 0.80
+BURNING_CO2E_PER_DRY_KG: float = 1.50
 
 # ---------------------------------------------------------------------------
 # Reference card

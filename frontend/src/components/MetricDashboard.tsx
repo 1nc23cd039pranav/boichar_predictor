@@ -15,9 +15,13 @@ interface Props {
   segmentation: SegmentationResult;
   spectral:     SpectralResult;
   pyrolysis:    PyrolysisResult;
+  imageQuality?: {
+    score: number;
+    warnings: string[];
+  };
 }
 
-export const MetricDashboard: React.FC<Props> = ({ segmentation, spectral, pyrolysis }) => {
+export const MetricDashboard: React.FC<Props> = ({ segmentation, spectral, pyrolysis, imageQuality }) => {
   const { scr } = segmentation;
   const { moisture_content, lcr } = spectral;
   const { dry_mass_kg, biochar_yield, n_offset_pct, p_offset_pct, high_cn_flag, uncertainty_note } = pyrolysis;
@@ -72,6 +76,20 @@ export const MetricDashboard: React.FC<Props> = ({ segmentation, spectral, pyrol
 
       {/* Main Metric Cards Grid */}
       <div className="metrics-grid">
+        {imageQuality && (
+          <div className={`metric-card fade-in ${imageQuality.warnings.length ? 'metric-card--alert' : ''}`}>
+            <div className="metric-card__header">
+              <span className="metric-card__label">Photo Quality</span>
+              <span className={`label ${imageQuality.warnings.length ? 'label--demo' : 'label--success'}`}>
+                {imageQuality.warnings.length ? 'Retake advised' : 'Good'}
+              </span>
+            </div>
+            <div className="metric-card__value">{Math.round(imageQuality.score * 100)}<span className="metric-card__unit">%</span></div>
+            <div className="metric-card__range">
+              {imageQuality.warnings[0] ?? 'Lighting, sharpness, and contrast are acceptable.'}
+            </div>
+          </div>
+        )}
         {/* 1. SCR Card with Circular Gauge */}
         <div className="metric-card metric-card--gauge fade-in">
           <div className="metric-card__header">
@@ -175,6 +193,20 @@ export const MetricDashboard: React.FC<Props> = ({ segmentation, spectral, pyrol
           <div className="metric-card__header">
             <span className="metric-card__label">Biochar Yield (Retort Pyrolysis)</span>
             <span className="label label--success">P50 Central</span>
+          </div>
+
+          <div className="metric-card fade-in">
+            <div className="metric-card__header">
+              <span className="metric-card__label">Climate Screening</span>
+              <span className="label label--simulated">Estimated</span>
+            </div>
+            <div className="metric-card__range">
+              Stable carbon estimate: <b>{pyrolysis.carbon_sequestered_kg_co2e.toFixed(2)} kg CO₂e</b>
+            </div>
+            <div className="metric-card__range">
+              Avoided burning estimate: <b>{pyrolysis.avoided_burning_kg_co2e.toFixed(2)} kg CO₂e</b>
+            </div>
+            <div className="metric-card__range">{pyrolysis.impact_note}</div>
           </div>
           <div className="metric-card__value">
             {yr.central.toFixed(2)}<span className="metric-card__unit">kg</span>

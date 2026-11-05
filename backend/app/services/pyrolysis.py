@@ -31,6 +31,7 @@ from app.config import (
     HEIGHT_REL_UNCERTAINTY, MC_REL_UNCERTAINTY, LCR_REL_UNCERTAINTY,
     N_OFFSET_CAP_PCT, P_OFFSET_CAP_PCT, OFFSET_PCT_FACTOR,
     OMEGA, PSI,
+    BIOCHAR_CARBON_FRACTION, STABLE_CARBON_FRACTION, BURNING_CO2E_PER_DRY_KG,
 )
 
 
@@ -53,6 +54,10 @@ class PyrolysisOutput:
     n_offset_pct:      float    # illustrative %
     p_offset_pct:      float    # illustrative %
     high_cn_flag:      bool     # LCR > LCR_THRESHOLD
+    temperature_c:     float
+    kiln_type:          str
+    carbon_sequestered_kg_co2e: float
+    avoided_burning_kg_co2e: float
 
 
 # ---------------------------------------------------------------------------
@@ -99,6 +104,8 @@ def compute_yield(
     lcr:        float,
     area_m2:    float   = DEFAULT_AREA_M2,
     height_m:   Optional[float] = None,
+    temperature_c: float = 500.0,
+    kiln_type: str = "retort",
 ) -> PyrolysisOutput:
     """
     Estimate biochar yield and soil offsets for one field quadrant.
@@ -126,12 +133,19 @@ def compute_yield(
     crop_lower = crop.lower()
     if crop_lower not in BULK_DENSITY:
         raise ValueError(f"Unknown crop '{crop}'. Valid: {list(BULK_DENSITY)}")
+    if not (300.0 <= temperature_c <= 800.0):
+        raise ValueError("temperature_c must be between 300 and 800")
+    if kiln_type not in {"retort", "kontiki", "batch"}:
+        raise ValueError("kiln_type must be one of: retort, kontiki, batch")
 
     rho    = BULK_DENSITY[crop_lower]
     h      = height_m if height_m is not None else HEIGHT_DEFAULTS.get(crop_lower, DEFAULT_HEIGHT_M)
 
     # ---- Central estimate ----
     v, m_dry, y_central = _yield_formula(area_m2, scr, h, rho, mc, lcr)
+    temperature_factor = float(np.clip(1.0 + (temperature_c - 500.0) / 1000.0, 0.80, 1.20))
+    kiln_factor = {"retort": 1.0, "kontiki": 0.85, "batch": 0.92}[kiln_type]
+    y_central *= temperature_factor * kiln_factor
     n_pct, p_pct        = _offset(y_central)
 
     # ---- Monte-Carlo uncertainty (fixed seed) ----
@@ -141,7 +155,7 @@ def compute_yield(
     lcr_samples = np.clip(rng.normal(lcr, lcr * LCR_REL_UNCERTAINTY, MC_SAMPLES), 0.01, None)
 
     yields = np.array([
-        _yield_formula(area_m2, scr, hs, rho, mcs, lcrs)[2]
+        _yield_formula(area_m2, scr, hs, rho, mcs, lcrs)[2] * temperature_factor * kiln_factor
         for hs, mcs, lcrs in zip(h_samples, mc_samples, lcr_samples)
     ])
     y_low  = float(np.percentile(yields, 10))
@@ -156,4 +170,10 @@ def compute_yield(
         n_offset_pct=float(n_pct),
         p_offset_pct=float(p_pct),
         high_cn_flag=high_cn_flag,
+        temperature_c=float(temperature_c),
+        kiln_type=kiln_type,
+        carbon_sequestered_kg_co2e=float(
+            y_central * BIOCHAR_CARBON_FRACTION * STABLE_CARBON_FRACTION * (44.0 / 12.0)
+        ),
+        avoided_burning_kg_co2e=float(m_dry * BURNING_CO2E_PER_DRY_KG),
     )

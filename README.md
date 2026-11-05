@@ -44,6 +44,10 @@ A software-only implementation of the research paper:
   - Modern, warm responsive interface (TypeScript, React, Vite).
   - Side-by-side rectified image viewer with residue mask opacity slider.
   - Exportable, multi-page vector PDF report (ReportLab) with summary, parameters, and legal caveats.
+- **Photo Quality & Impact Screening**:
+  - Reports brightness, sharpness, contrast, and retake guidance for phone captures.
+  - Accepts pyrolysis temperature and kiln type as explicit scenario inputs.
+  - Shows screening estimates for stable biochar carbon and avoided burning emissions.
 
 ---
 
@@ -110,6 +114,17 @@ Create a `.env` file in the root or `backend/` directory:
 GEMINI_API_KEY=your_gemini_api_key_here  # Optional: runs offline fallback if omitted
 ```
 
+Optional production settings:
+
+```bash
+CORS_ORIGINS=https://your-frontend.example,http://localhost:5173
+DATABASE_PATH=data/analysis.sqlite3
+```
+
+The API rejects unsupported image MIME types, invalid parameters, and files over 20 MB.
+Analysis requests are throttled per client to reduce accidental or abusive bursts. Uploaded
+photographs are processed in memory and are not written to SQLite.
+
 ### 2. Backend Setup
 ```bash
 cd backend
@@ -170,6 +185,26 @@ python ml/eval_all.py
 ```
 Regenerates [`docs/results.md`](docs/results.md) with measured latencies and metrics.
 
+### Train the unified residue detector
+
+The detector combines the compatible Roboflow exports prepared in
+`data/roboflow_unified/`. The earlier experimental run used `fraction=0.1` and
+completed only one epoch, so its metrics are not a production benchmark. Use
+the reproducible trainer below for a complete run; it evaluates the untouched
+test split after training:
+
+```bash
+cd backend
+python ml/train_detector.py --epochs 50 --batch 16 --imgsz 640 --device cpu
+```
+
+For a quick smoke test only, pass a smaller `--fraction` and label the output
+as an experiment. Do not expose a checkpoint to users unless its test
+precision, recall, and mAP are reviewed and the detector is validated on
+independent field photographs. The four source datasets have different label
+taxonomies and the normalized `straw_residue` class is therefore a proxy,
+not laboratory ground truth.
+
 ---
 
 ## API Endpoints
@@ -189,6 +224,18 @@ offsets, C:N warning flag, run mode, and UTC timestamp. Uploaded photographs
 and generated base64 previews are never written to the database.
 
 Set `DATABASE_PATH` in the environment to use a different SQLite file path.
+
+### Interpretation and climate screening
+
+The spectral profile is an RGB-to-spectral reconstruction, not a spectrometer measurement.
+The photo-quality score is a capture diagnostic, not a model confidence probability. Users
+can provide a moisture override, pyrolysis temperature, and kiln type (`retort`, `kontiki`,
+or `batch`) to make scenario assumptions explicit.
+
+Carbon sequestration and avoided-burning values are screening calculations based on visible
+assumptions in the API response. They are not certified carbon-credit quantities and must
+not be used for credit issuance without an approved methodology, laboratory feedstock
+measurements, and independent verification.
 
 ---
 

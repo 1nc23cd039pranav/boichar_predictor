@@ -21,13 +21,14 @@ import io
 import logging
 import os
 import time
+from collections import defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
-from typing import Optional
+from typing import Literal, Optional
 
 import cv2
 import numpy as np
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response, JSONResponse
 
@@ -35,6 +36,7 @@ from app.config import (
     DEFAULT_AREA_M2, DEFAULT_HEIGHT_M, HEIGHT_DEFAULTS,
     SEG_MODEL_VERSION, SPECTRAL_MODEL_VERSION, REGRESSION_MODEL_VERSION,
     GEMINI_MODEL,
+    CORS_ORIGINS,
 )
 from app.schemas import (
     AnalysisResponse, CalibrationResult, CropType, HealthResponse,
@@ -50,6 +52,7 @@ from app.services.gemini_advisor import get_advisory
 from app.services.report        import generate_report
 from app.services.evidence     import get_evidence_summary
 from app.services.analysis_log import initialize_database, list_analyses, save_analysis
+from app.services.image_quality import assess_image_quality
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("main")
@@ -57,6 +60,9 @@ logger = logging.getLogger("main")
 MAX_UPLOAD_BYTES  = 20 * 1024 * 1024   # 20 MB
 ALLOWED_TYPES     = {"image/jpeg", "image/png", "image/jpg"}
 ALLOWED_EXTENSION = {".jpg", ".jpeg", ".png"}
+RATE_LIMIT_WINDOW_SECONDS = 60
+RATE_LIMIT_REQUESTS = 20
+_request_times: dict[str, deque[float]] = defaultdict(deque)
 
 
 # ---------------------------------------------------------------------------
@@ -122,8 +128,8 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=CORS_ORIGINS,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -160,6 +166,16 @@ def _encode_b64(bgr: np.ndarray, fmt: str = ".jpg", max_dim: int = 960) -> str:
     return base64.b64encode(buf.tobytes()).decode("utf-8")
 
 
+def _enforce_rate_limit(client_host: str) -> None:
+    now = time.monotonic()
+    requests = _request_times[client_host]
+    while requests and now - requests[0] > RATE_LIMIT_WINDOW_SECONDS:
+        requests.popleft()
+    if len(requests) >= RATE_LIMIT_REQUESTS:
+        raise HTTPException(status_code=429, detail="Too many analysis requests. Try again in a minute.")
+    requests.append(now)
+
+
 # ---------------------------------------------------------------------------
 # Routes
 # ---------------------------------------------------------------------------
@@ -193,13 +209,17 @@ async def analyses(limit: int = 50):
 
 @app.post("/api/analyze", response_model=AnalysisResponse, tags=["Analysis"])
 async def analyze(
+    request: Request,
     image:          UploadFile = File(..., description="Field photograph (JPEG/PNG, max 20 MB)"),
     crop:           CropType   = Form(...),
     area_m2:        float      = Form(default=DEFAULT_AREA_M2, ge=0.01, le=10000.0),
     stubble_height: Optional[float] = Form(default=None, ge=0.01, le=5.0),
     moisture_override: Optional[float] = Form(default=None, ge=0.0, lt=1.0),
+    pyrolysis_temperature_c: float = Form(default=500.0, ge=300.0, le=800.0),
+    kiln_type: Literal["retort", "kontiki", "batch"] = Form(default="retort"),
 ):
     t_total = time.perf_counter()
+    _enforce_rate_limit(request.client.host if request.client else "unknown")
 
     # ---- File validation ----
     if image.content_type not in ALLOWED_TYPES:
@@ -215,6 +235,7 @@ async def analyze(
         )
 
     bgr = _decode_image(raw)
+    quality = assess_image_quality(bgr)
     # Resize to at most 1280 px on the longest side before any processing.
     # This has no meaningful accuracy impact and cuts CPU time by 4–9× on
     # typical smartphone photos (4 MP → ~1 MP).
@@ -278,6 +299,8 @@ async def analyze(
         lcr=lcr,
         area_m2=area_m2,
         height_m=h_stubble,
+        temperature_c=pyrolysis_temperature_c,
+        kiln_type=kiln_type,
     )
     logger.info("Pyrolysis: yield_central=%.3f kg, N_offset=%.1f%%, P_offset=%.1f%%",
                 pyr_out.biochar_yield.central, pyr_out.n_offset_pct, pyr_out.p_offset_pct)
@@ -293,6 +316,10 @@ async def analyze(
         n_offset_pct=pyr_out.n_offset_pct,
         p_offset_pct=pyr_out.p_offset_pct,
         high_cn_flag=pyr_out.high_cn_flag,
+        temperature_c=pyr_out.temperature_c,
+        kiln_type=pyr_out.kiln_type,
+        carbon_sequestered_kg_co2e=pyr_out.carbon_sequestered_kg_co2e,
+        avoided_burning_kg_co2e=pyr_out.avoided_burning_kg_co2e,
     )
 
     # ---- Stage 5: Advisory ----
@@ -340,6 +367,13 @@ async def analyze(
         area_m2=area_m2,
         stubble_height_m=h_stubble,
         calibration=cal_result,
+        image_quality={
+            "score": quality.score,
+            "brightness": quality.brightness,
+            "sharpness": quality.sharpness,
+            "contrast": quality.contrast,
+            "warnings": quality.warnings,
+        },
         segmentation=seg_result,
         spectral=spec_result,
         pyrolysis=pyr_result,

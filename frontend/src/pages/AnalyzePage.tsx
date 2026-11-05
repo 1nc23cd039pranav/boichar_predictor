@@ -13,6 +13,9 @@ import { MetricDashboard } from '../components/MetricDashboard';
 import { AdvisoryCard }    from '../components/AdvisoryCard';
 import { analyzeField, downloadReport } from '../api/api';
 import type { AnalysisResponse } from '../types/analysis';
+import { Badge } from '../components/ui/Badge';
+import { Button } from '../components/ui/Button';
+import { Card } from '../components/ui/Card';
 
 type PageState = 'idle' | 'loading' | 'done' | 'error';
 
@@ -128,10 +131,10 @@ export const AnalyzePage: React.FC = () => {
           </div>
 
           {/* Upload form */}
-          <div className="card analysis-form-card">
+          <Card className="card analysis-form-card">
             <div className="analysis-form-card__intro">
               <div>
-                <span className="label label--success">Start here</span>
+                <Badge variant="success">Start here</Badge>
                 <h2>Field Details & Capture</h2>
               </div>
               <span className="analysis-form-card__required">All processing runs locally in session</span>
@@ -141,7 +144,7 @@ export const AnalyzePage: React.FC = () => {
               loading={pageState === 'loading'}
               onCancel={handleCancel}
             />
-          </div>
+          </Card>
 
           {/* Loading state with animated pipeline tracker */}
           {pageState === 'loading' && (
@@ -197,14 +200,14 @@ export const AnalyzePage: React.FC = () => {
               </div>
 
               <div style={{ textAlign: 'center', marginTop: 'var(--sp-4)' }}>
-                <button
+                <Button
                   type="button"
-                  className="btn btn--outline"
+                  variant="outline"
+                  className="btn--compact"
                   onClick={handleCancel}
-                  style={{ fontSize: 'var(--text-xs)', padding: 'var(--sp-1) var(--sp-3)' }}
                 >
                   Cancel analysis
-                </button>
+                </Button>
               </div>
             </div>
           )}
@@ -266,6 +269,7 @@ export const AnalyzePage: React.FC = () => {
               segmentation={result.segmentation}
               spectral={result.spectral}
               pyrolysis={result.pyrolysis}
+              imageQuality={result.image_quality}
             />
 
             <hr className="divider" />
@@ -303,15 +307,15 @@ export const AnalyzePage: React.FC = () => {
                   </div>
                 )}
               </div>
-              <button
+              <Button
                 id="download-pdf-btn"
-                className={`btn btn--primary${pdfLoading ? ' btn--loading' : ''}`}
+                className={pdfLoading ? 'btn--loading' : ''}
                 onClick={handlePdfDownload}
                 disabled={pdfLoading}
                 aria-busy={pdfLoading}
               >
                 {pdfLoading ? 'Generating PDF...' : 'Download PDF report'}
-              </button>
+              </Button>
             </div>
 
             {/* Run again */}

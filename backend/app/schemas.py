@@ -45,6 +45,14 @@ class SegmentationResult(BaseModel):
     mode:            RunMode
 
 
+class ImageQualityResult(BaseModel):
+    score: float = Field(ge=0.0, le=1.0)
+    brightness: float = Field(ge=0.0, le=1.0)
+    sharpness: float = Field(ge=0.0)
+    contrast: float = Field(ge=0.0)
+    warnings: List[str] = Field(default_factory=list)
+
+
 class SpectralBand(BaseModel):
     wavelength_nm: int
     reflectance:   float
@@ -78,6 +86,16 @@ class PyrolysisResult(BaseModel):
     high_cn_flag:       bool  = Field(description="True when LCR > threshold → legume rotation required")
     r2_synthetic:       Optional[float] = Field(None, description="Self-consistency R² on synthetic data only")
     uncertainty_note:   str   = "Uncertainty propagated via Monte Carlo (±20% height, ±10% MC, ±10% LCR)."
+    temperature_c: float = 500.0
+    kiln_type: str = "retort"
+    temperature_note: str = (
+        "Scenario input; yield response is an illustrative assumption, not laboratory calibration."
+    )
+    carbon_sequestered_kg_co2e: float = 0.0
+    avoided_burning_kg_co2e: float = 0.0
+    impact_note: str = (
+        "Carbon and burning values are screening estimates and are not carbon-credit methodology results."
+    )
 
 
 class AdvisoryResult(BaseModel):
@@ -100,6 +118,14 @@ class AnalysisResponse(BaseModel):
     area_m2:             float
     stubble_height_m:    float
     calibration:         CalibrationResult
+    image_quality:       ImageQualityResult = Field(
+        default_factory=lambda: ImageQualityResult(
+            score=1.0,
+            brightness=0.5,
+            sharpness=0.0,
+            contrast=0.0,
+        )
+    )
     segmentation:        SegmentationResult
     spectral:            SpectralResult
     pyrolysis:           PyrolysisResult

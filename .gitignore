@@ -1,6 +1,42 @@
-﻿checkpoints/
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Python environments, caches, coverage, and build output
+**/.venv/
+**/venv/
+**/env/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local databases and generated reports
 data/*.sqlite3
+backend/data/*.sqlite3
+demo_report.pdf
+
+# Downloaded datasets and generated ML artifacts
+checkpoints/
+runs/
+yolo11n.pt
 backend/data/agro_hsr*/
 backend/data/cropandweed*/
 backend/data/roboflow*/
-yolo11n.pt
+backend/data/roboflow_download*/
+backend/data/roboflow_unified*/
+backend/data/sources/
+
+# Frontend dependencies and generated output
+frontend/node_modules/
+frontend/dist/
+frontend/.vercel/
+
+# Editor and operating-system files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

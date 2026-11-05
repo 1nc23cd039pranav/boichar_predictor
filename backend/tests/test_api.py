@@ -75,6 +75,9 @@ def test_analyze_field_minimal():
     assert "pyrolysis" in res
     assert "advisory" in res
     assert res["pyrolysis"]["biochar_yield"]["central"] >= 0
+    assert "image_quality" in res
+    assert "carbon_sequestered_kg_co2e" in res["pyrolysis"]
+    assert res["pyrolysis"]["kiln_type"] == "retort"
 
 
 def test_analyze_invalid_crop():

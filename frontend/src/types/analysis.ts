@@ -7,6 +7,7 @@
 
 export type CropType = 'wheat' | 'rice' | 'maize';
 export type RunMode  = 'full' | 'demo';
+export type KilnType = 'retort' | 'kontiki' | 'batch';
 
 export interface CalibrationResult {
   pixels_per_cm:      number;
@@ -21,6 +22,14 @@ export interface SegmentationResult {
   dice_score: number | null;
   model_used: string;
   mode:       RunMode;
+}
+
+export interface ImageQualityResult {
+  score: number;
+  brightness: number;
+  sharpness: number;
+  contrast: number;
+  warnings: string[];
 }
 
 export interface SpectralBand {
@@ -56,6 +65,12 @@ export interface PyrolysisResult {
   high_cn_flag:       boolean;
   r2_synthetic:       number | null;
   uncertainty_note:   string;
+  temperature_c: number;
+  kiln_type: KilnType;
+  temperature_note: string;
+  carbon_sequestered_kg_co2e: number;
+  avoided_burning_kg_co2e: number;
+  impact_note: string;
 }
 
 export interface AdvisoryResult {
@@ -75,6 +90,7 @@ export interface AnalysisResponse {
   area_m2:             number;
   stubble_height_m:    number;
   calibration:         CalibrationResult;
+  image_quality:       ImageQualityResult;
   segmentation:        SegmentationResult;
   spectral:            SpectralResult;
   pyrolysis:           PyrolysisResult;
