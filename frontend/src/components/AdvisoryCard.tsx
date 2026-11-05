@@ -18,12 +18,10 @@ interface Props {
 }
 
 export const AdvisoryCard: React.FC<Props> = ({ advisory, highCnFlag }) => {
-  const [carbonPrice, setCarbonPrice] = useState<number>(25); // $/ton CO2e
   const [activeTab, setActiveTab] = useState<'roadmap' | 'details' | 'carbon'>('roadmap');
 
   // Estimated carbon revenue based on average 1 ha residue pyrolysis (~3.5 t biochar -> ~9.45 t CO2e)
   const estCo2eTons = 9.45;
-  const estCarbonRevenue = Math.round(estCo2eTons * carbonPrice);
 
   const rows: Array<{ label: string; value: string; icon: string }> = [
     { label: 'Recommended crop', value: advisory.recommended_crop, icon: '🌱' },
@@ -225,25 +223,6 @@ export const AdvisoryCard: React.FC<Props> = ({ advisory, highCnFlag }) => {
                 </div>
               </div>
 
-              <div className="carbon-revenue-slider-row">
-                <label htmlFor="carbon-price-slider">
-                  Voluntary Carbon Market (VCM) Credit Price: <strong>${carbonPrice} / ton CO₂e</strong>
-                </label>
-                <input
-                  id="carbon-price-slider"
-                  type="range"
-                  min="10"
-                  max="60"
-                  step="5"
-                  value={carbonPrice}
-                  onChange={(e) => setCarbonPrice(Number(e.target.value))}
-                />
-              </div>
-
-              <div className="carbon-revenue-result">
-                <span>Estimated Potential Carbon Revenue:</span>
-                <span className="carbon-revenue-val">${estCarbonRevenue} <small style={{ fontSize: 'var(--text-xs)', fontWeight: 'normal' }}>USD / ha</small></span>
-              </div>
             </div>
           </div>
         )}
