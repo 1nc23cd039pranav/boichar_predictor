@@ -21,6 +21,10 @@ interface Props {
     moisture_override?: number;
     pyrolysis_temperature_c?: number;
     kiln_type?: 'retort' | 'kontiki' | 'batch';
+    residue_density_kg_m3?: number;
+    carbon_price_inr_per_tco2e?: number;
+    soil_type?: 'red' | 'black' | 'sandy' | 'loamy';
+    soil_ph?: number;
   }) => void;
   loading: boolean;
   onCancel?: () => void;
@@ -169,6 +173,10 @@ export const CaptureUploader: React.FC<Props> = ({ onSubmit, loading, onCancel }
   const [moisture, setMoisture] = useState<string>('');
   const [temperature, setTemperature] = useState<string>('500');
   const [kilnType, setKilnType] = useState<'retort' | 'kontiki' | 'batch'>('retort');
+  const [density, setDensity] = useState<string>('');
+  const [carbonPrice, setCarbonPrice] = useState<string>('1200');
+  const [soilType, setSoilType] = useState<'red' | 'black' | 'sandy' | 'loamy'>('loamy');
+  const [soilPh, setSoilPh] = useState<string>('');
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [showGuide, setShowGuide] = useState(false);
   const [presetLoading, setPresetLoading] = useState(false);
@@ -251,6 +259,16 @@ export const CaptureUploader: React.FC<Props> = ({ onSubmit, loading, onCancel }
       const m = parseFloat(moisture);
       if (isNaN(m) || m < 0 || m >= 1) e.moisture = 'Moisture must be in [0, 1).';
     }
+    if (density) {
+      const d = parseFloat(density);
+      if (isNaN(d) || d < 1 || d > 2000) e.density = 'Use a residue density between 1 and 2000 kg/m³.';
+    }
+    const price = parseFloat(carbonPrice);
+    if (isNaN(price) || price < 0 || price > 100000) e.carbonPrice = 'Use a carbon price between ₹0 and ₹100,000 per tonne.';
+    if (soilPh) {
+      const ph = parseFloat(soilPh);
+      if (isNaN(ph) || ph < 3 || ph > 11) e.soilPh = 'Soil pH must be between 3 and 11.';
+    }
     setErrors(e);
     return Object.keys(e).length === 0;
   };
@@ -266,6 +284,10 @@ export const CaptureUploader: React.FC<Props> = ({ onSubmit, loading, onCancel }
       moisture_override: moisture ? parseFloat(moisture) : undefined,
       pyrolysis_temperature_c: parseFloat(temperature),
       kiln_type: kilnType,
+      residue_density_kg_m3: density ? parseFloat(density) : undefined,
+      carbon_price_inr_per_tco2e: parseFloat(carbonPrice),
+      soil_type: soilType,
+      soil_ph: soilPh ? parseFloat(soilPh) : undefined,
     });
   };
 
@@ -297,6 +319,7 @@ export const CaptureUploader: React.FC<Props> = ({ onSubmit, loading, onCancel }
                   <span className="crop-card__icon">{meta.icon}</span>
                   <span className="crop-card__tag">{meta.tag}</span>
                 </div>
+
                 <div className="crop-card__title">{meta.name}</div>
                 <div className="crop-card__desc">{meta.description}</div>
                 <div className="crop-card__specs">
@@ -306,6 +329,33 @@ export const CaptureUploader: React.FC<Props> = ({ onSubmit, loading, onCancel }
               </button>
             );
           })}
+        </div>
+      </div>
+
+      <div className="quick-input-grid" aria-label="Optional estimate settings">
+        <div className="field">
+          <label htmlFor="density-input" className="field__label">Residue load <span className="field__hint">(optional kg/m³)</span></label>
+          <input id="density-input" type="number" min="1" max="2000" className="field__input" value={density} onChange={e => setDensity(e.target.value)} placeholder="Use crop default" />
+          {errors.density && <span className="field__error">{errors.density}</span>}
+        </div>
+        <div className="field">
+          <label htmlFor="carbon-price-input" className="field__label">Carbon price <span className="field__hint">(₹ / tCO₂e)</span></label>
+          <input id="carbon-price-input" type="number" min="0" max="100000" className="field__input" value={carbonPrice} onChange={e => setCarbonPrice(e.target.value)} />
+          {errors.carbonPrice && <span className="field__error">{errors.carbonPrice}</span>}
+        </div>
+        <div className="field">
+          <label htmlFor="soil-type-input" className="field__label">Soil type <span className="field__hint">(optional)</span></label>
+          <select id="soil-type-input" className="field__select" value={soilType} onChange={e => setSoilType(e.target.value as typeof soilType)}>
+            <option value="loamy">Loamy soil</option>
+            <option value="red">Red soil</option>
+            <option value="black">Black soil</option>
+            <option value="sandy">Sandy soil</option>
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="soil-ph-input" className="field__label">Soil pH <span className="field__hint">(optional)</span></label>
+          <input id="soil-ph-input" type="number" min="3" max="11" step="0.1" className="field__input" value={soilPh} onChange={e => setSoilPh(e.target.value)} placeholder="e.g. 6.5" />
+          {errors.soilPh && <span className="field__error">{errors.soilPh}</span>}
         </div>
       </div>
 

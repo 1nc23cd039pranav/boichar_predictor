@@ -91,7 +91,17 @@ class TestPyrolysis:
 
         result = compute_yield(crop=crop, scr=scr, mc=mc, lcr=lcr)
         assert result.biochar_yield.central == pytest.approx(y, rel=1e-6)
-        assert result.dry_mass_kg           == pytest.approx(m, rel=1e-6)
+        assert result.dry_mass_kg == pytest.approx(m, rel=1e-6)
+
+    def test_impact_outputs_scale_with_price_and_density(self):
+        from app.services.pyrolysis import compute_yield
+        base = compute_yield("wheat", scr=0.5, mc=0.2, lcr=1.0, carbon_price_inr_per_tco2e=1000)
+        priced = compute_yield("wheat", scr=0.5, mc=0.2, lcr=1.0, carbon_price_inr_per_tco2e=2000)
+        dense = compute_yield("wheat", scr=0.5, mc=0.2, lcr=1.0, residue_density_kg_m3=400)
+        assert priced.carbon_income.central == pytest.approx(base.carbon_income.central * 2)
+        assert dense.dry_mass_kg > base.dry_mass_kg
+        assert base.avoided_pm25_g > 0
+        assert base.avoided_black_carbon_g > 0
 
     def test_invalid_scr_raises(self):
         from app.services.pyrolysis import compute_yield

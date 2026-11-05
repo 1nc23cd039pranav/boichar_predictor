@@ -31,6 +31,11 @@ export async function analyzeField(params: {
   moisture_override?: number;
   pyrolysis_temperature_c?: number;
   kiln_type?: 'retort' | 'kontiki' | 'batch';
+  residue_density_kg_m3?: number;
+  carbon_price_inr_per_tco2e?: number;
+  soil_type?: 'red' | 'black' | 'sandy' | 'loamy';
+  soil_ph?: number;
+  next_crop?: string;
 }): Promise<AnalysisResponse> {
   const form = new FormData();
   form.append('image', params.image);
@@ -40,6 +45,11 @@ export async function analyzeField(params: {
   if (params.moisture_override != null) form.append('moisture_override', String(params.moisture_override));
   if (params.pyrolysis_temperature_c != null) form.append('pyrolysis_temperature_c', String(params.pyrolysis_temperature_c));
   if (params.kiln_type != null) form.append('kiln_type', params.kiln_type);
+  if (params.residue_density_kg_m3 != null) form.append('residue_density_kg_m3', String(params.residue_density_kg_m3));
+  if (params.carbon_price_inr_per_tco2e != null) form.append('carbon_price_inr_per_tco2e', String(params.carbon_price_inr_per_tco2e));
+  if (params.soil_type != null) form.append('soil_type', params.soil_type);
+  if (params.soil_ph != null) form.append('soil_ph', String(params.soil_ph));
+  if (params.next_crop != null) form.append('next_crop', params.next_crop);
 
   let res: Response;
   try {

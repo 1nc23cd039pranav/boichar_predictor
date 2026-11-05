@@ -1,0 +1,11 @@
+{
+  "name": "Agri-Residue Biochar",
+  "short_name": "Biochar",
+  "description": "Private, phone-first crop residue estimates.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8f6f0",
+  "theme_color": "#315c46",
+  "lang": "en",
+  "icons": []
+}

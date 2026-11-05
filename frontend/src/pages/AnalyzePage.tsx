@@ -246,6 +246,55 @@ export const AnalyzePage: React.FC = () => {
               </div>
             )}
 
+            <Card className="card--subtle" aria-label="Estimate confidence">
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 'var(--sp-4)', flexWrap: 'wrap' }}>
+                <div>
+                  <Badge variant={result.confidence_level === 'High' ? 'success' : 'warning'}>
+                    {result.confidence_level} confidence
+                  </Badge>
+                  <h2 style={{ margin: 'var(--sp-2) 0', fontSize: 'var(--text-xl)' }}>
+                    Estimated biochar: {result.pyrolysis.biochar_yield.low.toFixed(0)}–{result.pyrolysis.biochar_yield.high.toFixed(0)} kg
+                  </h2>
+                  <p style={{ margin: 0, color: 'var(--text-secondary)' }}>
+                    Central estimate: {result.pyrolysis.biochar_yield.central.toFixed(0)} kg. These are estimates, not measurements.
+                  </p>
+                </div>
+                <Button
+                  variant="outline"
+                  type="button"
+                  onClick={() => {
+                    if (!('speechSynthesis' in window)) return;
+                    window.speechSynthesis.cancel();
+                    window.speechSynthesis.speak(new SpeechSynthesisUtterance(
+                      `Estimated biochar yield is between ${result.pyrolysis.biochar_yield.low.toFixed(0)} and ${result.pyrolysis.biochar_yield.high.toFixed(0)} kilograms.`
+                    ));
+                  }}
+                  aria-label="Listen to the estimate"
+                >
+                  🔊 Listen
+                </Button>
+              </div>
+              <ul style={{ margin: 'var(--sp-4) 0 0', paddingLeft: '1.2rem', color: 'var(--text-secondary)' }}>
+                {result.confidence_reasons.map((reason) => <li key={reason}>{reason}</li>)}
+              </ul>
+            </Card>
+
+            <div className="metric-grid" aria-label="Impact estimates">
+              <Card><span className="metric-card__label">Indicative carbon value</span><strong className="metric-card__value">₹{result.pyrolysis.carbon_income.central.toFixed(0)}</strong><span className="metric-card__note">Range ₹{result.pyrolysis.carbon_income.low.toFixed(0)}–₹{result.pyrolysis.carbon_income.high.toFixed(0)}; not certified credits</span></Card>
+              <Card><span className="metric-card__label">CO₂e avoided</span><strong className="metric-card__value">{result.pyrolysis.avoided_burning_kg_co2e.toFixed(1)} kg</strong><span className="metric-card__note">Screening estimate versus open burning</span></Card>
+              <Card><span className="metric-card__label">Pollution avoided</span><strong className="metric-card__value">{result.pyrolysis.avoided_pm25_g.toFixed(0)} g PM2.5</strong><span className="metric-card__note">{result.pyrolysis.avoided_black_carbon_g.toFixed(1)} g black carbon</span></Card>
+            </div>
+
+            <details className="card card--subtle">
+              <summary><strong>How this was calculated</strong></summary>
+              <ul style={{ marginTop: 'var(--sp-3)' }}>
+                {result.how_calculated.map((item) => <li key={item}>{item}</li>)}
+              </ul>
+              {result.pyrolysis.soil_dose_kg_per_acre != null && (
+                <p><strong>Indicative soil dose:</strong> {result.pyrolysis.soil_dose_kg_per_acre.toFixed(0)} kg/acre for {result.pyrolysis.soil_type} soil.</p>
+              )}
+            </details>
+
             <hr className="divider" />
 
             {/* Images */}

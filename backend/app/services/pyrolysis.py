@@ -32,6 +32,9 @@ from app.config import (
     N_OFFSET_CAP_PCT, P_OFFSET_CAP_PCT, OFFSET_PCT_FACTOR,
     OMEGA, PSI,
     BIOCHAR_CARBON_FRACTION, STABLE_CARBON_FRACTION, BURNING_CO2E_PER_DRY_KG,
+    BURNING_PM25_G_PER_DRY_KG, BURNING_BLACK_CARBON_G_PER_DRY_KG,
+    PROCESS_EMISSIONS_KG_CO2E_PER_BIOCHAR_KG,
+    DEFAULT_CARBON_PRICE_INR_PER_TCO2E,
 )
 
 
@@ -58,6 +61,12 @@ class PyrolysisOutput:
     kiln_type:          str
     carbon_sequestered_kg_co2e: float
     avoided_burning_kg_co2e: float
+    avoided_pm25_g: float
+    avoided_black_carbon_g: float
+    carbon_price_inr_per_tco2e: float
+    carbon_income: YieldRange
+    process_emissions_kg_co2e: float
+    soil_dose_kg_per_acre: float
 
 
 # ---------------------------------------------------------------------------
@@ -106,6 +115,9 @@ def compute_yield(
     height_m:   Optional[float] = None,
     temperature_c: float = 500.0,
     kiln_type: str = "retort",
+    residue_density_kg_m3: Optional[float] = None,
+    carbon_price_inr_per_tco2e: float = DEFAULT_CARBON_PRICE_INR_PER_TCO2E,
+    soil_type: Optional[str] = None,
 ) -> PyrolysisOutput:
     """
     Estimate biochar yield and soil offsets for one field quadrant.
@@ -137,8 +149,12 @@ def compute_yield(
         raise ValueError("temperature_c must be between 300 and 800")
     if kiln_type not in {"retort", "kontiki", "batch"}:
         raise ValueError("kiln_type must be one of: retort, kontiki, batch")
+    if residue_density_kg_m3 is not None and not (1.0 <= residue_density_kg_m3 <= 2000.0):
+        raise ValueError("residue_density_kg_m3 must be between 1 and 2000")
+    if not (0.0 <= carbon_price_inr_per_tco2e <= 100000.0):
+        raise ValueError("carbon_price_inr_per_tco2e must be between 0 and 100000")
 
-    rho    = BULK_DENSITY[crop_lower]
+    rho    = residue_density_kg_m3 or BULK_DENSITY[crop_lower]
     h      = height_m if height_m is not None else HEIGHT_DEFAULTS.get(crop_lower, DEFAULT_HEIGHT_M)
 
     # ---- Central estimate ----
@@ -163,6 +179,14 @@ def compute_yield(
 
     high_cn_flag = lcr > LCR_THRESHOLD
 
+    carbon_values = np.array([
+        value * BIOCHAR_CARBON_FRACTION * STABLE_CARBON_FRACTION * (44.0 / 12.0)
+        - value * PROCESS_EMISSIONS_KG_CO2E_PER_BIOCHAR_KG
+        for value in (y_low, y_central, y_high)
+    ])
+    price = carbon_price_inr_per_tco2e
+    soil_factor = {"red": 1.0, "black": 0.8, "sandy": 1.2, "loamy": 0.9}.get(soil_type or "loamy", 1.0)
+    soil_dose = float(np.clip(y_central * 1000.0 * soil_factor, 0.0, 10000.0))
     return PyrolysisOutput(
         volume_biomass_m3=float(v),
         dry_mass_kg=float(m_dry),
@@ -176,4 +200,14 @@ def compute_yield(
             y_central * BIOCHAR_CARBON_FRACTION * STABLE_CARBON_FRACTION * (44.0 / 12.0)
         ),
         avoided_burning_kg_co2e=float(m_dry * BURNING_CO2E_PER_DRY_KG),
+        avoided_pm25_g=float(m_dry * BURNING_PM25_G_PER_DRY_KG),
+        avoided_black_carbon_g=float(m_dry * BURNING_BLACK_CARBON_G_PER_DRY_KG),
+        carbon_price_inr_per_tco2e=float(price),
+        carbon_income=YieldRange(
+            low=max(0.0, float(carbon_values[0]) / 1000.0 * price),
+            central=max(0.0, float(carbon_values[1]) / 1000.0 * price),
+            high=max(0.0, float(carbon_values[2]) / 1000.0 * price),
+        ),
+        process_emissions_kg_co2e=float(y_central * PROCESS_EMISSIONS_KG_CO2E_PER_BIOCHAR_KG),
+        soil_dose_kg_per_acre=soil_dose,
     )

@@ -3,6 +3,7 @@
 
 # ---- Web framework ----
 fastapi
+opentelemetry-api>=1.30.0,<2
 uvicorn
 python-multipart
 

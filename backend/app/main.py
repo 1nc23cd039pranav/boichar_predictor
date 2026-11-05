@@ -37,6 +37,7 @@ from app.config import (
     SEG_MODEL_VERSION, SPECTRAL_MODEL_VERSION, REGRESSION_MODEL_VERSION,
     GEMINI_MODEL,
     CORS_ORIGINS,
+    DEFAULT_CARBON_PRICE_INR_PER_TCO2E, SOIL_TYPES,
 )
 from app.schemas import (
     AnalysisResponse, CalibrationResult, CropType, HealthResponse,
@@ -217,6 +218,11 @@ async def analyze(
     moisture_override: Optional[float] = Form(default=None, ge=0.0, lt=1.0),
     pyrolysis_temperature_c: float = Form(default=500.0, ge=300.0, le=800.0),
     kiln_type: Literal["retort", "kontiki", "batch"] = Form(default="retort"),
+    residue_density_kg_m3: Optional[float] = Form(default=None, ge=1.0, le=2000.0),
+    carbon_price_inr_per_tco2e: float = Form(default=DEFAULT_CARBON_PRICE_INR_PER_TCO2E, ge=0.0, le=100000.0),
+    soil_type: Optional[str] = Form(default=None),
+    soil_ph: Optional[float] = Form(default=None, ge=3.0, le=11.0),
+    next_crop: Optional[str] = Form(default=None, max_length=80),
 ):
     t_total = time.perf_counter()
     _enforce_rate_limit(request.client.host if request.client else "unknown")
@@ -301,6 +307,9 @@ async def analyze(
         height_m=h_stubble,
         temperature_c=pyrolysis_temperature_c,
         kiln_type=kiln_type,
+        residue_density_kg_m3=residue_density_kg_m3,
+        carbon_price_inr_per_tco2e=carbon_price_inr_per_tco2e,
+        soil_type=soil_type if soil_type in SOIL_TYPES else None,
     )
     logger.info("Pyrolysis: yield_central=%.3f kg, N_offset=%.1f%%, P_offset=%.1f%%",
                 pyr_out.biochar_yield.central, pyr_out.n_offset_pct, pyr_out.p_offset_pct)
@@ -320,6 +329,19 @@ async def analyze(
         kiln_type=pyr_out.kiln_type,
         carbon_sequestered_kg_co2e=pyr_out.carbon_sequestered_kg_co2e,
         avoided_burning_kg_co2e=pyr_out.avoided_burning_kg_co2e,
+        avoided_pm25_g=pyr_out.avoided_pm25_g,
+        avoided_black_carbon_g=pyr_out.avoided_black_carbon_g,
+        carbon_price_inr_per_tco2e=pyr_out.carbon_price_inr_per_tco2e,
+        carbon_income={
+            "low": pyr_out.carbon_income.low,
+            "central": pyr_out.carbon_income.central,
+            "high": pyr_out.carbon_income.high,
+            "unit": "INR",
+            "label": "Indicative carbon income estimate",
+        },
+        process_emissions_kg_co2e=pyr_out.process_emissions_kg_co2e,
+        soil_type=soil_type if soil_type in SOIL_TYPES else None,
+        soil_dose_kg_per_acre=pyr_out.soil_dose_kg_per_acre if soil_type in SOIL_TYPES else None,
     )
 
     # ---- Stage 5: Advisory ----
@@ -373,6 +395,7 @@ async def analyze(
             "sharpness": quality.sharpness,
             "contrast": quality.contrast,
             "warnings": quality.warnings,
+            "out_of_distribution": quality.out_of_distribution,
         },
         segmentation=seg_result,
         spectral=spec_result,
@@ -387,6 +410,22 @@ async def analyze(
             "regression": REGRESSION_MODEL_VERSION,
         },
         evidence=get_evidence_summary(),
+        confidence_level=(
+            "Low" if quality.out_of_distribution or seg_result.mode == RunMode.demo
+            else "Medium" if quality.warnings or not cal_result.detected
+            else "High"
+        ),
+        confidence_reasons=[
+            *quality.warnings,
+            "Segmentation is a proxy/demo path." if seg_result.mode == RunMode.demo else "Segmentation checkpoint available.",
+            "Reference object was not detected; scale uses manual area." if not cal_result.detected else "Reference card detected for image scale.",
+        ],
+        how_calculated=[
+            "Residue cover is estimated from the photo; it is not a laboratory measurement.",
+            "Spectral values are inferred from RGB pixels and are not spectrometer readings.",
+            f"Yield uses crop density, area, residue height, moisture, temperature ({pyrolysis_temperature_c:.0f} °C), and kiln scenario ({kiln_type}).",
+            "Carbon income is indicative: carbon price and screening assumptions are editable and not certified credits.",
+        ],
     )
     save_analysis(response.model_dump(mode="json"))
     return response

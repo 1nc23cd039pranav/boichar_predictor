@@ -51,6 +51,7 @@ class ImageQualityResult(BaseModel):
     sharpness: float = Field(ge=0.0)
     contrast: float = Field(ge=0.0)
     warnings: List[str] = Field(default_factory=list)
+    out_of_distribution: bool = False
 
 
 class SpectralBand(BaseModel):
@@ -93,6 +94,15 @@ class PyrolysisResult(BaseModel):
     )
     carbon_sequestered_kg_co2e: float = 0.0
     avoided_burning_kg_co2e: float = 0.0
+    avoided_pm25_g: float = 0.0
+    avoided_black_carbon_g: float = 0.0
+    carbon_price_inr_per_tco2e: float = 1200.0
+    carbon_income: YieldRange = Field(
+        default_factory=lambda: YieldRange(low=0.0, central=0.0, high=0.0, unit="INR")
+    )
+    process_emissions_kg_co2e: float = 0.0
+    soil_type: Optional[str] = None
+    soil_dose_kg_per_acre: Optional[float] = None
     impact_note: str = (
         "Carbon and burning values are screening estimates and are not carbon-credit methodology results."
     )
@@ -136,6 +146,10 @@ class AnalysisResponse(BaseModel):
     model_versions:      dict = {}
     simulated_label:     str  = "All outputs are estimated / simulated. See individual field notes."
     evidence:             dict = Field(default_factory=dict)
+    confidence_level:    str = "Low"
+    confidence_reasons:  List[str] = Field(default_factory=list)
+    how_calculated:      List[str] = Field(default_factory=list)
+    privacy_note:        str = "Uploaded photos are processed in memory and are not stored."
 
 
 class ReportRequest(BaseModel):

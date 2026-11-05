@@ -14,6 +14,7 @@ class ImageQuality:
     sharpness: float
     contrast: float
     warnings: list[str]
+    out_of_distribution: bool
 
 
 def assess_image_quality(bgr: np.ndarray) -> ImageQuality:
@@ -36,10 +37,14 @@ def assess_image_quality(bgr: np.ndarray) -> ImageQuality:
     sharpness_score = min(1.0, sharpness / 180.0)
     contrast_score = min(1.0, contrast)
     score = 0.45 * brightness_score + 0.35 * sharpness_score + 0.20 * contrast_score
+    out_of_distribution = score < 0.35
+    if out_of_distribution:
+        warnings.append("Photo may be outside the model's field-photo examples; treat results as low confidence.")
     return ImageQuality(
         score=round(float(score), 3),
         brightness=round(brightness, 3),
         sharpness=round(sharpness, 1),
         contrast=round(contrast, 3),
         warnings=warnings,
+        out_of_distribution=out_of_distribution,
     )

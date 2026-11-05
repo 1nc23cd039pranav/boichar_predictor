@@ -8,6 +8,7 @@
 export type CropType = 'wheat' | 'rice' | 'maize';
 export type RunMode  = 'full' | 'demo';
 export type KilnType = 'retort' | 'kontiki' | 'batch';
+export type SoilType = 'red' | 'black' | 'sandy' | 'loamy';
 
 export interface CalibrationResult {
   pixels_per_cm:      number;
@@ -30,6 +31,7 @@ export interface ImageQualityResult {
   sharpness: number;
   contrast: number;
   warnings: string[];
+  out_of_distribution: boolean;
 }
 
 export interface SpectralBand {
@@ -71,6 +73,13 @@ export interface PyrolysisResult {
   carbon_sequestered_kg_co2e: number;
   avoided_burning_kg_co2e: number;
   impact_note: string;
+  avoided_pm25_g: number;
+  avoided_black_carbon_g: number;
+  carbon_price_inr_per_tco2e: number;
+  carbon_income: YieldRange;
+  process_emissions_kg_co2e: number;
+  soil_type: SoilType | null;
+  soil_dose_kg_per_acre: number | null;
 }
 
 export interface AdvisoryResult {
@@ -101,6 +110,10 @@ export interface AnalysisResponse {
   model_versions:      Record<string, string>;
   simulated_label:     string;
   evidence:            Record<string, unknown>;
+  confidence_level: 'High' | 'Medium' | 'Low';
+  confidence_reasons: string[];
+  how_calculated: string[];
+  privacy_note: string;
 }
 
 export interface AnalysisError {

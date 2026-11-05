@@ -36,9 +36,18 @@ CORS_ORIGINS: list[str] = [
 ]
 
 # Screening assumptions, not laboratory constants or carbon-credit methodology.
+# Screening assumptions only. Replace with independently verified local factors
+# before using for carbon-credit or emissions claims.
 BIOCHAR_CARBON_FRACTION: float = 0.70
 STABLE_CARBON_FRACTION: float = 0.80
 BURNING_CO2E_PER_DRY_KG: float = 1.50
+BURNING_PM25_G_PER_DRY_KG: float = 0.90
+BURNING_BLACK_CARBON_G_PER_DRY_KG: float = 0.04
+PROCESS_EMISSIONS_KG_CO2E_PER_BIOCHAR_KG: float = 0.20
+DEFAULT_CARBON_PRICE_INR_PER_TCO2E: float = 1200.0
+CARBON_PRICE_MIN_INR_PER_TCO2E: float = 0.0
+CARBON_PRICE_MAX_INR_PER_TCO2E: float = 100000.0
+SOIL_TYPES: tuple[str, ...] = ("red", "black", "sandy", "loamy")
 
 # ---------------------------------------------------------------------------
 # Reference card
