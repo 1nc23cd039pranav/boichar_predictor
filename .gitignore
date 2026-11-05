@@ -18,6 +18,10 @@ htmlcov/
 data/*.sqlite3
 backend/data/*.sqlite3
 demo_report.pdf
+data/
+runs/
+__pycache__/
+*.pyc
 
 # Downloaded datasets and generated ML artifacts
 checkpoints/
