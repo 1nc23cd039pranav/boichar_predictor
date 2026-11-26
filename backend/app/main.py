@@ -40,12 +40,14 @@ from app.config import (
     DEFAULT_CARBON_PRICE_INR_PER_TCO2E, SOIL_TYPES,
 )
 from app.schemas import (
-    AnalysisResponse, CalibrationResult, CropType, HealthResponse,
-    ModelInfoResponse, PyrolysisResult, ReportRequest, RunMode,
-    SegmentationResult, SpectralBand, SpectralResult, YieldRange, AdvisoryResult,
-    AnalysisLog,
+    AnalysisResponse, CalibrationResult, ClassificationSummary, CropType,
+    DetectionBox, DetectionSummary, HealthResponse, ModelInfoResponse,
+    PyrolysisResult, ReportRequest, RunMode, SegmentationResult, SpectralBand,
+    SpectralResult, YieldRange, AdvisoryResult, AnalysisLog,
 )
 from app.services.calibration  import detect_and_calibrate
+from app.services.classification import classify_residue
+from app.services.detection     import detect_residues
 from app.services.segmentation  import segment_field
 from app.services.spectral_gan  import predict_spectrum
 from app.services.pyrolysis     import compute_yield
@@ -54,6 +56,17 @@ from app.services.report        import generate_report
 from app.services.evidence     import get_evidence_summary
 from app.services.analysis_log import initialize_database, list_analyses, save_analysis
 from app.services.image_quality import assess_image_quality
+from app.db.database import init_db
+from app.routers import auth as auth_router
+from app.routers import biomass as biomass_router
+from app.routers import economics as economics_router
+from app.routers import dashboard as dashboard_router
+from app.routers import carbon as carbon_router
+from app.routers import chat as chat_router
+from app.routers import vision as vision_router
+from app.routers import modeling as modeling_router
+from app.routers import fields as fields_router
+from app.routers import admin as admin_router
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("main")
@@ -94,6 +107,9 @@ def _resize_for_pipeline(bgr: np.ndarray) -> np.ndarray:
 async def lifespan(app: FastAPI):
     logger.info("Starting up – loading models and warming up pipeline…")
     initialize_database()
+    from app.routers.auth import initialize_users_table
+    initialize_users_table()
+    init_db()
     # Warm-up: pre-load segmentation + spectral models at startup so the
     # first real request does not pay the cold-start penalty.
     try:
@@ -127,6 +143,18 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+# Register routers (legacy /api/analyses route remains preserved below)
+app.include_router(auth_router.router)
+app.include_router(biomass_router.router)
+app.include_router(economics_router.router)
+app.include_router(dashboard_router.router)
+app.include_router(carbon_router.router)
+app.include_router(chat_router.router)
+app.include_router(vision_router.router)
+app.include_router(modeling_router.router)
+app.include_router(fields_router.router)
+app.include_router(admin_router.router)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,
@@ -141,11 +169,19 @@ app.add_middleware(
 # ---------------------------------------------------------------------------
 
 def _decode_image(raw: bytes) -> np.ndarray:
-    arr = np.frombuffer(raw, dtype=np.uint8)
-    bgr = cv2.imdecode(arr, cv2.IMREAD_COLOR)
-    if bgr is None:
-        raise HTTPException(status_code=422, detail="Could not decode image. Send a valid JPEG or PNG.")
-    return bgr
+    """Decode JPEG/PNG in memory while stripping EXIF metadata."""
+    try:
+        from PIL import Image, ImageOps
+        with Image.open(io.BytesIO(raw)) as pil_img:
+            pil_clean = ImageOps.exif_transpose(pil_img).convert("RGB")
+            rgb_arr = np.asarray(pil_clean, dtype=np.uint8)
+            return cv2.cvtColor(rgb_arr, cv2.COLOR_RGB2BGR)
+    except Exception:
+        arr = np.frombuffer(raw, dtype=np.uint8)
+        bgr = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+        if bgr is None:
+            raise HTTPException(status_code=422, detail="Could not decode image. Send a valid JPEG or PNG.")
+        return bgr
 
 
 def _encode_b64(bgr: np.ndarray, fmt: str = ".jpg", max_dim: int = 960) -> str:
@@ -280,6 +316,33 @@ async def analyze(
         mode=RunMode(seg_out["mode"]),
     )
 
+    # Optional non-blocking classification & object detection summaries
+    cls_summary: Optional[ClassificationSummary] = None
+    det_summary: Optional[DetectionSummary] = None
+    try:
+        cls_raw = classify_residue(bgr)
+        cls_summary = ClassificationSummary(
+            predicted_category=cls_raw["predicted_category"],
+            confidence=cls_raw["confidence"],
+            is_supported=cls_raw["is_supported"],
+            alternatives=cls_raw.get("alternatives", []),
+            model_version=cls_raw.get("model_version", "unknown"),
+            note=cls_raw.get("note", ""),
+        )
+    except Exception as exc:
+        logger.debug("Optional classification skipped: %s", exc)
+    try:
+        det_raw = detect_residues(field_image)
+        det_summary = DetectionSummary(
+            available=det_raw["available"],
+            model_used=det_raw["model_used"],
+            instance_count=det_raw.get("instance_count", 0),
+            detections=[DetectionBox(**d) for d in det_raw.get("detections", [])],
+            note=det_raw.get("note", ""),
+        )
+    except Exception as exc:
+        logger.debug("Optional detection skipped: %s", exc)
+
     # ---- Stage 3: Spectral reconstruction ----
     t3 = time.perf_counter()
     spec_out = predict_spectrum(field_image, seg_out["mask"], crop=crop_str)
@@ -397,6 +460,8 @@ async def analyze(
             "warnings": quality.warnings,
             "out_of_distribution": quality.out_of_distribution,
         },
+        classification=cls_summary,
+        detections=det_summary,
         segmentation=seg_result,
         spectral=spec_result,
         pyrolysis=pyr_result,

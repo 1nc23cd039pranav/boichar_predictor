@@ -7,22 +7,33 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
+    "test": "vitest run",
     "preview": "vite preview"
   },
   "dependencies": {
+    "@types/leaflet": "^1.9.22",
     "@types/react-plotly.js": "^2.6.4",
+    "leaflet": "^1.9.4",
+    "lucide-react": "^1.79.0",
     "plotly.js": "^4.1.2",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
-    "react-plotly.js": "^4.1.0"
+    "react-hot-toast": "^2.6.1",
+    "react-plotly.js": "^4.1.0",
+    "react-router-dom": "^7.18.6",
+    "recharts": "^3.11.1"
   },
   "devDependencies": {
+    "@testing-library/jest-dom": "^8.0.0",
+    "@testing-library/react": "^16.3.3",
     "@types/node": "^24.13.3",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.7",
     "@vitejs/plugin-react": "^6.1.1",
+    "jsdom": "^31.0.1",
     "oxlint": "^1.81.0",
     "typescript": "~6.0.2",
-    "vite": "^8.3.0"
+    "vite": "^8.3.0",
+    "vitest": "^5.1.1"
   }
 }

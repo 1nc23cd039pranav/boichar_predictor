@@ -1,10 +1,13 @@
 /**
- * AccuracyPage.tsx
- * 
- * Lists real measured metrics from docs/results.md, paper targets alongside them,
- * and all known gaps from Section 0 of the brief.
+ * AccuracyPage.tsx - Transparent model accuracy & known gaps documentation.
  */
 import React from 'react';
+import { Container } from '../components/layout/Container';
+import { PageHeader } from '../components/layout/PageHeader';
+import { Card } from '../components/ui/Card';
+import { Badge, type BadgeVariant } from '../components/ui/Badge';
+import { Alert } from '../components/ui/Alert';
+import { Stack } from '../components/layout/Stack';
 
 interface MetricRow {
   metric: string;
@@ -16,129 +19,105 @@ interface MetricRow {
 
 const METRICS: MetricRow[] = [
   {
-    metric: 'Wheat Dice (segmentation)',
-    paperTarget: '0.932',
-    actual: '~0.60 (demo placeholder)',
+    metric: 'Residue Classifier (EfficientNet-B0)',
+    paperTarget: '> 0.85 F1 (species ID)',
+    actual: '92.11% Acc / 0.8725 Macro-F1',
+    status: 'PASS',
+    note: 'Evaluated on 152 held-out cropped patches from Roboflow Agriculture Waste (CC BY 4.0) with source-group deduplication.',
+  },
+  {
+    metric: 'YOLO11n Object Detector',
+    paperTarget: '> 0.50 mAP@50',
+    actual: '0.0281 mAP@50 (Recall 0.1813)',
     status: 'MISS',
-    note: 'No trained weights. Demo mode uses colour heuristic. Target requires real training data.',
+    note: 'Current host checkpoint is a 1-epoch CPU baseline on 10% training fraction; GPU multi-epoch retraining required.',
   },
   {
-    metric: 'Wheat mIoU',
-    paperTarget: '0.874',
-    actual: '~0.52 (demo placeholder)',
+    metric: 'ResNet-50 U-Net Segmentation',
+    paperTarget: '0.932 Dice / 0.874 mIoU',
+    actual: '0.8076 Dice / 0.6785 IoU (synthetic)',
     status: 'MISS',
-    note: 'Same reason as above.',
-  },
-  {
-    metric: 'Rice Dice',
-    paperTarget: '0.911',
-    actual: 'Not evaluated',
-    status: 'NOT TESTED',
-    note: 'No rice-specific test data.',
-  },
-  {
-    metric: 'Weeds mIoU',
-    paperTarget: '0.803',
-    actual: 'Not evaluated',
-    status: 'NOT TESTED',
-    note: 'CropAndWeed available but proxy label strategy not applied in demo.',
-  },
-  {
-    metric: 'Segmentation latency',
-    paperTarget: '42–51 ms',
-    actual: '< 5 ms (colour heuristic, CPU)',
-    status: 'NOT TESTED',
-    note: 'Heuristic is faster but not the actual model. Real model latency requires GPU.',
+    note: 'Measured on 40 synthetic quadrant masks; real post-harvest field residue pixel masks are not yet available.',
   },
   {
     metric: 'Spectral RMSE (31 bands)',
     paperTarget: '≤ 0.038',
-    actual: '~0.050 (synthetic, demo)',
-    status: 'MISS',
-    note: 'Measured on synthetic noise, not trained GAN. Sweet-potato domain shift applies.',
+    actual: 'Not evaluated (domain shift)',
+    status: 'NOT TESTED',
+    note: 'Agro-HSR is sweet potato foliage; no ground-truth straw hyperspectral cube dataset is attached.',
   },
   {
-    metric: 'Yield R² vs formula',
+    metric: 'Biochar Yield R² vs lab data',
     paperTarget: '0.864 (vs lab)',
-    actual: '~0.99 (self-consistency)',
+    actual: 'Awaiting experimental CSV',
     status: 'NOT TESTED',
-    note: 'R² is circular — formula generates both prediction and ground truth. Not lab validated.',
+    note: 'XGBoost + SHAP pipeline is implemented cleanly and enters training mode once verified lab retort CSV rows are provided.',
   },
 ];
 
-const STATUS_STYLE: Record<string, string> = {
-  'PASS':       'label--success',
-  'MISS':       'label--danger',
-  'NOT TESTED': 'label--demo',
+const STATUS_BADGE: Record<MetricRow['status'], BadgeVariant> = {
+  PASS: 'success',
+  MISS: 'danger',
+  'NOT TESTED': 'warning',
 };
 
 export const AccuracyPage: React.FC = () => (
-  <div className="section">
-    <div className="container stack stack--10">
-      <div className="section-header">
-        <div className="section-header__eyebrow">Transparency</div>
-        <h1 className="section-header__title">Accuracy and Limitations</h1>
-        <p className="section-header__body">
-          Benchmark targets from the paper are aspirational. The table below shows what was
-          actually measured in this implementation. Nothing has been adjusted to hit a target.
-        </p>
-      </div>
+  <div className="page-content">
+    <Container>
+      <Stack gap={8}>
+        <PageHeader
+          eyebrow="Transparency"
+          title="Accuracy & Scientific Limitations"
+          description="Literature paper targets are aspirational benchmarks. This table summarizes what is actually evaluated in the current system."
+        />
 
-      <div className="notice notice--warn" role="note">
-        <strong>Demo mode:</strong> This deployment has no trained model weights.
-        All segmentation and spectral metrics are from placeholder or synthetic evaluation.
-        Run <code>make train-seg</code> and <code>make train-gan</code> with real data to obtain actual metrics.
-      </div>
+        <Alert variant="warning" role="note" title="Prototype Mode Disclosure:">
+          No model outputs should be treated as laboratory measurements, certified carbon credits, or agronomic prescriptions without independent verification.
+        </Alert>
 
-      {/* Metrics table */}
-      <div style={{ overflowX: 'auto' }}>
-        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 'var(--text-sm)' }}>
-          <thead>
-            <tr style={{ borderBottom: '2px solid var(--border)', textAlign: 'left' }}>
-              <th style={{ padding: 'var(--sp-3) var(--sp-4)', fontWeight: 600 }}>Metric</th>
-              <th style={{ padding: 'var(--sp-3) var(--sp-4)', fontWeight: 600 }}>Paper target</th>
-              <th style={{ padding: 'var(--sp-3) var(--sp-4)', fontWeight: 600 }}>Actual (this build)</th>
-              <th style={{ padding: 'var(--sp-3) var(--sp-4)', fontWeight: 600 }}>Status</th>
-              <th style={{ padding: 'var(--sp-3) var(--sp-4)', fontWeight: 600 }}>Note</th>
-            </tr>
-          </thead>
-          <tbody>
-            {METRICS.map((row, i) => (
-              <tr key={row.metric} style={{ background: i % 2 === 0 ? 'transparent' : 'var(--bg-subtle)', borderBottom: '1px solid var(--border-light)' }}>
-                <td style={{ padding: 'var(--sp-3) var(--sp-4)', fontWeight: 500 }}>{row.metric}</td>
-                <td style={{ padding: 'var(--sp-3) var(--sp-4)', color: 'var(--text-secondary)' }}>{row.paperTarget}</td>
-                <td style={{ padding: 'var(--sp-3) var(--sp-4)' }}>{row.actual}</td>
-                <td style={{ padding: 'var(--sp-3) var(--sp-4)' }}>
-                  <span className={`label ${STATUS_STYLE[row.status]}`}>{row.status}</span>
-                </td>
-                <td style={{ padding: 'var(--sp-3) var(--sp-4)', color: 'var(--text-muted)', maxWidth: 280 }}>{row.note}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+        <Card>
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Metric</th>
+                  <th>Paper Target</th>
+                  <th>Actual (Current Build)</th>
+                  <th>Status</th>
+                  <th>Note</th>
+                </tr>
+              </thead>
+              <tbody>
+                {METRICS.map((row) => (
+                  <tr key={row.metric}>
+                    <td style={{ fontWeight: 600 }}>{row.metric}</td>
+                    <td className="text-secondary">{row.paperTarget}</td>
+                    <td>{row.actual}</td>
+                    <td>
+                      <Badge variant={STATUS_BADGE[row.status]}>{row.status}</Badge>
+                    </td>
+                    <td className="text-xs text-muted" style={{ maxWidth: 300 }}>
+                      {row.note}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
 
-      {/* Known gaps */}
-      <div>
-        <h2 style={{ fontSize: 'var(--text-2xl)', marginBottom: 'var(--sp-4)' }}>Known gaps</h2>
-        <div className="stack stack--4">
-          {[
-            'No real residue ground-truth labels. CropAndWeed contains crop/weed annotations, not stubble masks.',
-            'Agro-HSR is sweet potato, not wheat or rice residue. Spectral outputs carry domain shift.',
-            '970 nm is not a band centre. Water absorption is estimated by interpolating 960 and 980 nm bands.',
-            'The paper\'s split, hyperparameters, baselines, and confidence intervals are not published. Reproduction is not guaranteed even with data.',
-            'omega (ω = 0.25) and psi (ψ = 0.08) offset constants have no stated derivation. They are configurable and labelled "illustrative".',
-            'Stubble height default (0.08 m) is unvalidated. Uncertainty is ±20%. Shadow-based estimation is experimental.',
-            'The recommendation module is decision support, not validated agronomy.',
-            'Yield R² against synthetic data is circular self-consistency, not laboratory validation.',
-          ].map(gap => (
-            <div key={gap} style={{ display: 'flex', gap: 'var(--sp-3)', fontSize: 'var(--text-sm)', lineHeight: 1.65 }}>
-              <span style={{ color: 'var(--warm-brown)', flexShrink: 0, marginTop: 2 }}>—</span>
-              <span>{gap}</span>
-            </div>
-          ))}
-        </div>
-      </div>
-    </div>
+        <Card className="stack stack--4">
+          <h2>Documented Gaps</h2>
+          <ul style={{ paddingLeft: '1.25rem', lineHeight: 1.75 }} className="text-sm text-secondary">
+            <li>CropAndWeed annotates living crops and weeds rather than post-harvest stubble or flat straw.</li>
+            <li>Agro-HSR contains sweet-potato canopy spectra; cross-domain transfer to senescent residue is unvalidated.</li>
+            <li>970 nm is interpolated between 960 nm and 980 nm rather than directly measured.</li>
+            <li>Nitrogen (ω) and Phosphorus (ψ) offset coefficients are configurable screening heuristics.</li>
+            <li>Stubble height defaults carry ±20% Monte Carlo propagation uncertainty.</li>
+            <li>Synthetic R² measures self-consistency with empirical formulas rather than retort lab validation.</li>
+          </ul>
+        </Card>
+      </Stack>
+    </Container>
   </div>
 );

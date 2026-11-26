@@ -111,7 +111,23 @@ def _crop_adaptive_spectrum(
         water_depth = 0.08
         mc_base, mc_scale = 0.12, 0.45
         lcr_base, lcr_scale = 0.85, 2.5
-    else:  # wheat (default)
+    elif crop_clean == "sugarcane":
+        vis_400 = (0.11 + 0.09 * b) * b_scale
+        vis_640 = (0.37 + 0.19 * r + red_tint) * b_scale
+        nir_base = 0.62 * b_scale
+        lignin_depth = 0.11
+        water_depth = 0.16
+        mc_base, mc_scale = 0.22, 0.48
+        lcr_base, lcr_scale = 0.78, 2.1
+    elif crop_clean == "rice_husk":
+        vis_400 = (0.15 + 0.10 * b) * b_scale
+        vis_640 = (0.43 + 0.18 * r + red_tint) * b_scale
+        nir_base = 0.70 * b_scale
+        lignin_depth = 0.08
+        water_depth = 0.05
+        mc_base, mc_scale = 0.09, 0.35
+        lcr_base, lcr_scale = 0.80, 2.0
+    else:  # wheat or general residue default
         vis_400 = (0.12 + 0.10 * b) * b_scale
         vis_640 = (0.40 + 0.20 * r + red_tint) * b_scale
         nir_base = 0.66 * b_scale
@@ -261,7 +277,7 @@ def predict_spectrum(
 
     if spectrum is None:
         spectrum, mc, lcr = _crop_adaptive_spectrum(crop, rgb_mean, texture_var)
-        mode = "full"
+        mode = "demo"
 
     bands = [
         {"wavelength_nm": wl, "reflectance": float(spectrum[i])}

@@ -148,17 +148,29 @@ Frontend runs at `http://localhost:5173`.
 ### Run Backend Unit, Integration & Robustness Tests
 ```bash
 cd backend
-# Disable third-party plugin conflicts if needed
-$env:PYTEST_DISABLE_PLUGIN_AUTOLOAD="1"  # PowerShell
 python -m pytest tests/ -v --tb=short
 ```
-*Current test suite: 35 passing tests covering calibration, stoichiometry, Monte Carlo bounds, Gemini fallbacks, API routes, PDF output, and robustness under tilt, blur, shadows, and missing card.*
+*Current test suite: **49 passing tests** covering calibration, stoichiometry, Monte Carlo bounds, vision classification/detection/segmentation, modeling/Optuna/quality, economics scenarios, carbon math, geospatial fields, RAG citations, RBAC admin telemetry, PDF/CSV exports, EXIF stripping, and robustness under tilt, blur, shadows, and missing card.*
 
-### Build Frontend Production Bundle
+### Run Frontend Linter, Unit Tests & Production Bundle
 ```bash
 cd frontend
+npm run lint
+npm test
 npm run build
 ```
+
+---
+
+## Documentation Suite
+
+- [**30-Section Academic Capstone Report**](docs/CAPSTONE_PROJECT_REPORT.md) (with UML Use-Case, Activity, Sequence, Class, and DFD Level 0/1 Mermaid diagrams)
+- [**API Documentation**](docs/API_DOCUMENTATION.md)
+- [**Database & Alembic Schema Guide**](docs/DATABASE_DESIGN.md)
+- [**Model Cards & Benchmark Limitations**](docs/MODEL_DOCUMENTATION.md)
+- [**Testing & QA Report**](docs/TESTING_REPORT.md)
+- [**Deployment & Docker Guide**](docs/DEPLOYMENT_GUIDE.md)
+- [**Feature Status Matrix**](docs/FEATURE_STATUS.md) & [**Development Progress Log**](docs/DEVELOPMENT_PROGRESS.md)
 
 ### CropAndWeed vegetation pretraining
 
@@ -177,6 +189,11 @@ python ml/train_seg.py --data-dir data/cropandweed_processed --epochs 30
 
 This writes `checkpoints/seg_resnet50.pt`, which the API will load for
 segmentation when PyTorch is available.
+
+For the Render deployment, checkpoint files are intentionally excluded from Git
+because they are generated artifacts and the segmentation checkpoint is larger
+than GitHub's regular file limit. If these weights are not provisioned on the
+backend host, the API explicitly uses the labelled estimation fallback.
 
 ### Run Evaluation Script
 ```bash

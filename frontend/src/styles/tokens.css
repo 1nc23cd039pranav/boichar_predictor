@@ -1,0 +1,178 @@
+/* ============================================================
+   AgriBiochar Intelligence — Design Tokens (Light & Dark)
+   Single source of truth for palette, typography, 4px spacing,
+   radii, elevation, transitions, and z-index layers.
+   ============================================================ */
+
+@import url('https://fonts.googleapis.com/css2?family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700&display=swap');
+
+:root {
+  color-scheme: light;
+
+  /* Surfaces */
+  --bg:           #f5f3ee;
+  --bg-canvas:    #f5f3ee;
+  --bg-surface:   #ffffff;
+  --bg-elevated:  #ffffff;
+  --bg-subtle:    #ebe6dc;
+  --bg-tint:      #f9f7f2;
+  --bg-dark:      #18261e;
+
+  /* Borders */
+  --border:       #d5cec2;
+  --border-light: #e7e1d7;
+  --border-strong:#b8afa0;
+
+  /* Text */
+  --text-primary:   #19201b;
+  --text-secondary: #4c524c;
+  --text-muted:     #737771;
+  --text-inverse:   #f8f6f0;
+
+  /* Brand & Accents */
+  --accent:         #2f6240;
+  --accent-dark:    #21482f;
+  --accent-light:   #eaf3ed;
+  --accent-text:    #ffffff;
+  --accent-ring:    rgba(47, 98, 64, 0.22);
+
+  --warm-brown:     #8a623c;
+  --warm-brown-bg:  #f6efe6;
+
+  /* Semantic Status */
+  --success:          #246a46;
+  --success-bg:       #e8f5ee;
+  --success-border:   #b9dec8;
+
+  --warn:             #946306;
+  --warn-bg:          #fdf6e3;
+  --warn-border:      #edd593;
+
+  --danger:           #b83227;
+  --danger-bg:        #fdf0ef;
+  --danger-border:    #f1beb9;
+
+  --info-color:       #1b5a82;
+  --info-bg:          #ebf4fa;
+  --info-border:      #b6d7ec;
+
+  --simulated-color:  #79541d;
+  --simulated-bg:     #fbf2e3;
+  --simulated-border: #ead2a8;
+
+  /* Typography */
+  --font-serif: 'Source Serif 4', 'Iowan Old Style', Georgia, serif;
+  --font-sans:  'DM Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  --font-mono:  ui-monospace, 'Cascadia Mono', 'Segoe UI Mono', monospace;
+
+  --text-xs:   0.75rem;    /* 12px */
+  --text-sm:   0.875rem;   /* 14px */
+  --text-base: 1rem;       /* 16px */
+  --text-lg:   1.125rem;   /* 18px */
+  --text-xl:   1.25rem;    /* 20px */
+  --text-2xl:  1.5rem;     /* 24px */
+  --text-3xl:  1.875rem;   /* 30px */
+  --text-4xl:  2.375rem;   /* 38px */
+  --text-5xl:  3.25rem;    /* 52px */
+
+  /* Spacing (4px base grid) */
+  --sp-1:  0.25rem;  /* 4px */
+  --sp-2:  0.5rem;   /* 8px */
+  --sp-3:  0.75rem;  /* 12px */
+  --sp-4:  1rem;     /* 16px */
+  --sp-5:  1.25rem;  /* 20px */
+  --sp-6:  1.5rem;   /* 24px */
+  --sp-8:  2rem;     /* 32px */
+  --sp-10: 2.5rem;   /* 40px */
+  --sp-12: 3rem;     /* 48px */
+  --sp-16: 4rem;     /* 64px */
+  --sp-20: 5rem;     /* 80px */
+
+  /* Layout */
+  --container-sm: 40rem;    /* 640px */
+  --container-md: 56rem;    /* 896px */
+  --container:    75rem;    /* 1200px */
+  --nav-height:   4rem;     /* 64px */
+
+  /* Radii */
+  --radius-sm:   4px;
+  --radius:      8px;
+  --radius-lg:   12px;
+  --radius-xl:   16px;
+  --radius-pill: 9999px;
+
+  /* Elevation */
+  --shadow-xs: 0 1px 2px rgba(25, 32, 27, 0.05);
+  --shadow-sm: 0 2px 8px rgba(25, 32, 27, 0.06);
+  --shadow-md: 0 8px 24px rgba(25, 32, 27, 0.08);
+  --shadow-lg: 0 18px 44px rgba(25, 32, 27, 0.10);
+
+  /* Motion */
+  --ease:      cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast:  140ms;
+  --dur:       200ms;
+  --dur-slow:  320ms;
+
+  /* Z-index layers */
+  --z-base:    1;
+  --z-sticky:  100;
+  --z-overlay: 200;
+  --z-drawer:  300;
+  --z-modal:   400;
+  --z-toast:   500;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg:           #111713;
+  --bg-canvas:    #111713;
+  --bg-surface:   #19211c;
+  --bg-elevated:  #202a24;
+  --bg-subtle:    #232f28;
+  --bg-tint:      #161d19;
+  --bg-dark:      #0b0f0c;
+
+  --border:       #313f36;
+  --border-light: #26322b;
+  --border-strong:#46594d;
+
+  --text-primary:   #eef2ee;
+  --text-secondary: #bcc6be;
+  --text-muted:     #8f9a92;
+  --text-inverse:   #111713;
+
+  --accent:         #52a66d;
+  --accent-dark:    #67bd82;
+  --accent-light:   rgba(82, 166, 109, 0.14);
+  --accent-text:    #0d1810;
+  --accent-ring:    rgba(82, 166, 109, 0.32);
+
+  --warm-brown:     #d4a46d;
+  --warm-brown-bg:  rgba(212, 164, 109, 0.13);
+
+  --success:          #59be85;
+  --success-bg:       rgba(36, 106, 70, 0.22);
+  --success-border:   rgba(89, 190, 133, 0.35);
+
+  --warn:             #e6b34d;
+  --warn-bg:          rgba(148, 99, 6, 0.22);
+  --warn-border:      rgba(230, 179, 77, 0.35);
+
+  --danger:           #f07c73;
+  --danger-bg:        rgba(184, 50, 39, 0.22);
+  --danger-border:    rgba(240, 124, 115, 0.35);
+
+  --info-color:       #72b7e0;
+  --info-bg:          rgba(27, 90, 130, 0.24);
+  --info-border:      rgba(114, 183, 224, 0.35);
+
+  --simulated-color:  #e3b56c;
+  --simulated-bg:     rgba(121, 84, 29, 0.24);
+  --simulated-border: rgba(227, 181, 108, 0.35);
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.28);
+  --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.36);
+  --shadow-lg: 0 20px 48px rgba(0, 0, 0, 0.45);
+}

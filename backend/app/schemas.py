@@ -16,9 +16,12 @@ from pydantic import BaseModel, Field, field_validator
 # ---------------------------------------------------------------------------
 
 class CropType(str, Enum):
-    wheat = "wheat"
-    rice  = "rice"
-    maize = "maize"
+    wheat     = "wheat"
+    rice      = "rice"
+    maize     = "maize"
+    sugarcane = "sugarcane"
+    rice_husk = "rice_husk"
+    unknown   = "unknown"
 
 
 class RunMode(str, Enum):
@@ -122,6 +125,29 @@ class AdvisoryResult(BaseModel):
     )
 
 
+class ClassificationSummary(BaseModel):
+    predicted_category: str
+    confidence: float
+    is_supported: bool
+    alternatives: List[dict] = Field(default_factory=list)
+    model_version: str = "unknown"
+    note: str = ""
+
+
+class DetectionBox(BaseModel):
+    class_name: str
+    confidence: float
+    bbox_norm: List[float]
+
+
+class DetectionSummary(BaseModel):
+    available: bool
+    model_used: str
+    instance_count: int = 0
+    detections: List[DetectionBox] = Field(default_factory=list)
+    note: str = ""
+
+
 class AnalysisResponse(BaseModel):
     mode:                RunMode
     crop:                CropType
@@ -136,6 +162,8 @@ class AnalysisResponse(BaseModel):
             contrast=0.0,
         )
     )
+    classification:      Optional[ClassificationSummary] = None
+    detections:          Optional[DetectionSummary] = None
     segmentation:        SegmentationResult
     spectral:            SpectralResult
     pyrolysis:           PyrolysisResult

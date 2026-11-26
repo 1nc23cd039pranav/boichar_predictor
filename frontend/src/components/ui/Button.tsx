@@ -1,15 +1,42 @@
 import type { ButtonHTMLAttributes, ReactNode } from 'react';
 
-type ButtonVariant = 'default' | 'outline' | 'ghost';
+export type ButtonVariant = 'default' | 'primary' | 'outline' | 'ghost' | 'danger';
+export type ButtonSize = 'default' | 'sm' | 'lg' | 'compact';
 
-interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   children: ReactNode;
   variant?: ButtonVariant;
+  size?: ButtonSize;
+  fullWidth?: boolean;
+  loading?: boolean;
 }
 
-export function Button({ children, variant = 'default', className = '', ...props }: ButtonProps) {
+export function Button({
+  children,
+  variant = 'default',
+  size = 'default',
+  fullWidth = false,
+  loading = false,
+  className = '',
+  disabled,
+  ...props
+}: ButtonProps) {
+  const variantClass = variant === 'primary' || variant === 'default'
+    ? 'btn--primary'
+    : variant === 'danger'
+    ? 'btn--outline btn--danger'
+    : `btn--${variant}`;
+  const sizeClass = size !== 'default' ? `btn--${size}` : '';
+  const widthClass = fullWidth ? 'btn--full' : '';
+  const loadingClass = loading ? 'btn--loading' : '';
+
   return (
-    <button className={`ui-button ui-button--${variant} ${className}`.trim()} {...props}>
+    <button
+      className={`btn ${variantClass} ${sizeClass} ${widthClass} ${loadingClass} ${className}`.trim()}
+      disabled={disabled || loading}
+      aria-busy={loading || undefined}
+      {...props}
+    >
       {children}
     </button>
   );

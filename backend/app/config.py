@@ -60,9 +60,12 @@ CARD_ASPECT_RATIO: float = CARD_WIDTH_CM / CARD_HEIGHT_CM  # ≈ 1.586
 # Crop bulk densities  [kg m⁻³]  – loose crop residue, not compacted
 # ---------------------------------------------------------------------------
 BULK_DENSITY: dict[str, float] = {
-    "wheat": 65.0,
-    "rice":  70.0,
-    "maize": 55.0,
+    "wheat":     65.0,
+    "rice":      70.0,
+    "maize":     55.0,
+    "sugarcane": 120.0,
+    "rice_husk": 100.0,
+    "unknown":   75.0,
 }
 
 # ---------------------------------------------------------------------------
@@ -72,9 +75,12 @@ DEFAULT_AREA_M2: float  = 1.0    # m²  – user-supplied in normal use
 DEFAULT_HEIGHT_M: float = 0.08   # m   – stubble height (per-crop default)
 
 HEIGHT_DEFAULTS: dict[str, float] = {
-    "wheat": 0.08,
-    "rice":  0.10,
-    "maize": 0.12,
+    "wheat":     0.08,
+    "rice":      0.10,
+    "maize":     0.12,
+    "sugarcane": 0.14,
+    "rice_husk": 0.05,
+    "unknown":   0.09,
 }
 
 # ---------------------------------------------------------------------------

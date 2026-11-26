@@ -5,10 +5,38 @@
  * No `any` types. All simulated/estimated values have companion note fields.
  */
 
-export type CropType = 'wheat' | 'rice' | 'maize';
+export type CropType = 'wheat' | 'rice' | 'maize' | 'sugarcane' | 'rice_husk' | 'unknown';
 export type RunMode  = 'full' | 'demo';
 export type KilnType = 'retort' | 'kontiki' | 'batch';
 export type SoilType = 'red' | 'black' | 'sandy' | 'loamy';
+
+export interface ClassificationAlternative {
+  category: string;
+  confidence: number;
+}
+
+export interface ClassificationSummary {
+  predicted_category: string;
+  confidence: number;
+  is_supported: boolean;
+  alternatives: ClassificationAlternative[];
+  model_version: string;
+  note: string;
+}
+
+export interface DetectionBox {
+  class_name: string;
+  confidence: number;
+  bbox_norm: [number, number, number, number];
+}
+
+export interface DetectionSummary {
+  available: boolean;
+  model_used: string;
+  instance_count: number;
+  detections: DetectionBox[];
+  note: string;
+}
 
 export interface CalibrationResult {
   pixels_per_cm:      number;
@@ -100,6 +128,8 @@ export interface AnalysisResponse {
   stubble_height_m:    number;
   calibration:         CalibrationResult;
   image_quality:       ImageQualityResult;
+  classification?:     ClassificationSummary | null;
+  detections?:         DetectionSummary | null;
   segmentation:        SegmentationResult;
   spectral:            SpectralResult;
   pyrolysis:           PyrolysisResult;

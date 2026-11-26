@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
 
-type BadgeVariant = 'default' | 'secondary' | 'outline' | 'success' | 'warning';
+export type BadgeVariant = 'default' | 'secondary' | 'outline' | 'success' | 'warning' | 'danger' | 'info' | 'simulated';
 
-interface BadgeProps {
+export interface BadgeProps {
   children: ReactNode;
   variant?: BadgeVariant;
   className?: string;

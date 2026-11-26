@@ -11,6 +11,10 @@ python-multipart
 pydantic
 pydantic-settings
 
+# ---- Auth & Security ----
+python-jose[cryptography]
+bcrypt
+
 # ---- Computer vision ----
 opencv-python-headless
 numpy
@@ -21,6 +25,16 @@ torchvision
 segmentation-models-pytorch
 ultralytics
 PyYAML
+scikit-learn
+xgboost
+shap
+optuna
+pandas
+joblib
+
+# ---- Database / ORM / Migrations ----
+sqlalchemy>=2.0.36,<2.1.0
+alembic
 
 # ---- Spectral / plotting ----
 matplotlib
