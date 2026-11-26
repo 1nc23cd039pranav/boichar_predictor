@@ -9,6 +9,7 @@ import { Nav } from './components/Nav';
 import { Footer } from './components/layout/Footer';
 import { Container } from './components/layout/Container';
 import { Skeleton } from './components/ui/Skeleton';
+import { ErrorBoundary, RouteErrorFallback } from './components/ErrorBoundary';
 
 // Route-level code-split pages (keeps initial mobile bundle tiny)
 const LandingPage = lazy(() => import('./pages/LandingPage').then((m) => ({ default: m.LandingPage })));
@@ -53,9 +54,11 @@ function AppLayout() {
     <div className="app-shell">
       <Nav />
       <main id="main-content" className="main-content" tabIndex={-1}>
-        <Suspense fallback={<RouteFallback />}>
-          <Outlet />
-        </Suspense>
+        <ErrorBoundary>
+          <Suspense fallback={<RouteFallback />}>
+            <Outlet />
+          </Suspense>
+        </ErrorBoundary>
       </main>
       <Footer />
       <Toaster
@@ -89,6 +92,7 @@ const router = createBrowserRouter([
   {
     path: '/',
     element: <AppLayout />,
+    errorElement: <RouteErrorFallback />,
     children: [
       { index: true, element: <LandingPage /> },
       { path: 'login', element: <LoginPage /> },

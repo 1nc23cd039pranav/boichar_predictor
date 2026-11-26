@@ -10,7 +10,7 @@ export default defineConfig({
     host: true,
   },
   build: {
-    chunkSizeWarningLimit: 500,
+    chunkSizeWarningLimit: 550,
     rolldownOptions: {
       output: {
         codeSplitting: {
@@ -19,31 +19,22 @@ export default defineConfig({
               name: 'react-vendor',
               test: /node_modules[\\/](react|react-dom|react-router|react-router-dom|scheduler)[\\/]/,
               priority: 30,
-              maxSize: 380 * 1024,
             },
             {
+              // Keep recharts together with reselect / @reduxjs/toolkit / immer to preserve circular module initialization order
               name: 'recharts-vendor',
-              test: /node_modules[\\/](recharts|d3-|victory-vendor)[\\/]/,
-              priority: 20,
-              maxSize: 380 * 1024,
+              test: /node_modules[\\/](recharts|@reduxjs[\\/]toolkit|reselect|react-redux|immer|es-toolkit|victory-vendor|d3-[^\\/]+|use-sync-external-store|decimal\.js-light|tiny-invariant|eventemitter3)[\\/]/,
+              priority: 25,
             },
             {
               name: 'leaflet-vendor',
               test: /node_modules[\\/]leaflet[\\/]/,
               priority: 20,
-              maxSize: 380 * 1024,
             },
             {
               name: 'ui-vendor',
               test: /node_modules[\\/](lucide-react|react-hot-toast)[\\/]/,
               priority: 15,
-              maxSize: 380 * 1024,
-            },
-            {
-              name: 'vendor',
-              test: /node_modules/,
-              priority: 5,
-              maxSize: 380 * 1024,
             },
           ],
         },
