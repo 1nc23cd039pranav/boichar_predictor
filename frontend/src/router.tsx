@@ -1,46 +1,61 @@
 /**
- * router.tsx - Application routing using React Router v7.
+ * router.tsx - Route-level code-split router using React.lazy + Suspense.
  */
-import type { ReactNode } from 'react';
+import { lazy, Suspense, type ReactNode } from 'react';
 import { createBrowserRouter, RouterProvider, Outlet, Navigate } from 'react-router-dom';
 import { Toaster } from 'react-hot-toast';
 import { useAuth } from './context/useAuth';
 import { Nav } from './components/Nav';
 import { Footer } from './components/layout/Footer';
+import { Container } from './components/layout/Container';
+import { Skeleton } from './components/ui/Skeleton';
 
-// Pages
-import { AnalyzePage } from './pages/AnalyzePage';
-import { DashboardPage } from './pages/DashboardPage';
-import { HistoryPage } from './pages/HistoryPage';
-import { BiomassPage } from './pages/BiomassPage';
-import { EconomicsPage } from './pages/EconomicsPage';
-import { CarbonPage } from './pages/CarbonPage';
-import { AssistantPage } from './pages/AssistantPage';
-import { OptimizerPage } from './pages/OptimizerPage';
-import { LoginPage } from './pages/LoginPage';
-import { RegisterPage } from './pages/RegisterPage';
-import { LandingPage } from './pages/LandingPage';
-import { ProfilePage } from './pages/ProfilePage';
-import { AccuracyPage } from './pages/AccuracyPage';
-import { MethodPage } from './pages/MethodPage';
-import { TermsPage, PrivacyPage } from './pages/LegalPages';
-import { ClassificationPage } from './pages/ClassificationPage';
-import { DetectionPage } from './pages/DetectionPage';
-import { SegmentationPage } from './pages/SegmentationPage';
-import { YieldPredictorPage } from './pages/YieldPredictorPage';
-import { SimulatorPage } from './pages/SimulatorPage';
-import { QualityPage } from './pages/QualityPage';
-import { MapPage } from './pages/MapPage';
-import { ReportsPage } from './pages/ReportsPage';
-import { SettingsPage } from './pages/SettingsPage';
-import { AdminResearchPage } from './pages/AdminResearchPage';
+// Route-level code-split pages (keeps initial mobile bundle tiny)
+const LandingPage = lazy(() => import('./pages/LandingPage').then((m) => ({ default: m.LandingPage })));
+const AnalyzePage = lazy(() => import('./pages/AnalyzePage').then((m) => ({ default: m.AnalyzePage })));
+const LoginPage = lazy(() => import('./pages/LoginPage').then((m) => ({ default: m.LoginPage })));
+const RegisterPage = lazy(() => import('./pages/RegisterPage').then((m) => ({ default: m.RegisterPage })));
+const DashboardPage = lazy(() => import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })));
+const HistoryPage = lazy(() => import('./pages/HistoryPage').then((m) => ({ default: m.HistoryPage })));
+const BiomassPage = lazy(() => import('./pages/BiomassPage').then((m) => ({ default: m.BiomassPage })));
+const EconomicsPage = lazy(() => import('./pages/EconomicsPage').then((m) => ({ default: m.EconomicsPage })));
+const CarbonPage = lazy(() => import('./pages/CarbonPage').then((m) => ({ default: m.CarbonPage })));
+const AssistantPage = lazy(() => import('./pages/AssistantPage').then((m) => ({ default: m.AssistantPage })));
+const OptimizerPage = lazy(() => import('./pages/OptimizerPage').then((m) => ({ default: m.OptimizerPage })));
+const ProfilePage = lazy(() => import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage })));
+const AccuracyPage = lazy(() => import('./pages/AccuracyPage').then((m) => ({ default: m.AccuracyPage })));
+const MethodPage = lazy(() => import('./pages/MethodPage').then((m) => ({ default: m.MethodPage })));
+const TermsPage = lazy(() => import('./pages/LegalPages').then((m) => ({ default: m.TermsPage })));
+const PrivacyPage = lazy(() => import('./pages/LegalPages').then((m) => ({ default: m.PrivacyPage })));
+const ClassificationPage = lazy(() => import('./pages/ClassificationPage').then((m) => ({ default: m.ClassificationPage })));
+const DetectionPage = lazy(() => import('./pages/DetectionPage').then((m) => ({ default: m.DetectionPage })));
+const SegmentationPage = lazy(() => import('./pages/SegmentationPage').then((m) => ({ default: m.SegmentationPage })));
+const YieldPredictorPage = lazy(() => import('./pages/YieldPredictorPage').then((m) => ({ default: m.YieldPredictorPage })));
+const SimulatorPage = lazy(() => import('./pages/SimulatorPage').then((m) => ({ default: m.SimulatorPage })));
+const QualityPage = lazy(() => import('./pages/QualityPage').then((m) => ({ default: m.QualityPage })));
+const MapPage = lazy(() => import('./pages/MapPage').then((m) => ({ default: m.MapPage })));
+const ReportsPage = lazy(() => import('./pages/ReportsPage').then((m) => ({ default: m.ReportsPage })));
+const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
+const AdminResearchPage = lazy(() => import('./pages/AdminResearchPage').then((m) => ({ default: m.AdminResearchPage })));
+
+function RouteFallback() {
+  return (
+    <div className="page-content">
+      <Container>
+        <Skeleton height={300} label="Loading page module" />
+      </Container>
+    </div>
+  );
+}
 
 function AppLayout() {
   return (
     <div className="app-shell">
       <Nav />
       <main id="main-content" className="main-content" tabIndex={-1}>
-        <Outlet />
+        <Suspense fallback={<RouteFallback />}>
+          <Outlet />
+        </Suspense>
       </main>
       <Footer />
       <Toaster

@@ -1,16 +1,25 @@
 /**
- * SpectralChart.tsx - Theme-aware lazy-loaded Plotly spectral curve chart.
+ * SpectralChart.tsx - Theme-aware Recharts 31-band (400-1000 nm) spectral reflectance chart.
  */
-import React, { lazy, Suspense } from 'react';
-import type { Data, Layout, Shape, Annotation } from 'plotly.js';
+import React from 'react';
+import {
+  ResponsiveContainer,
+  LineChart,
+  Line,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ReferenceLine,
+  ReferenceArea,
+  ReferenceDot,
+  Legend,
+} from 'recharts';
 import type { SpectralBand } from '../types/analysis';
 import { useTheme } from '../context/useTheme';
 import { Card } from './ui/Card';
 import { Badge } from './ui/Badge';
 import { Alert } from './ui/Alert';
-import { Skeleton } from './ui/Skeleton';
-
-const Plot = lazy(() => import('react-plotly.js'));
 
 export interface SpectralChartProps {
   bands: SpectralBand[];
@@ -22,110 +31,15 @@ export const SpectralChart: React.FC<SpectralChartProps> = ({ bands, moisture_co
   const { theme } = useTheme();
   const isDark = theme === 'dark';
 
-  const wavelengths = bands.map((b) => b.wavelength_nm);
-  const reflectances = bands.map((b) => b.reflectance);
-
   const r960 = bands.find((b) => b.wavelength_nm === 960)?.reflectance ?? 0;
   const r980 = bands.find((b) => b.wavelength_nm === 980)?.reflectance ?? 0;
-  const r970 = (r960 + r980) / 2;
+  const r970 = Number(((r960 + r980) / 2).toFixed(4));
 
   const lineColor = isDark ? '#52a66d' : '#2f6240';
   const gridColor = isDark ? '#26322b' : '#e7e1d7';
   const textColor = isDark ? '#eef2ee' : '#19201b';
 
-  const traces: Data[] = [
-    {
-      x: wavelengths,
-      y: reflectances,
-      type: 'scatter',
-      mode: 'lines+markers',
-      name: 'Estimated reflectance',
-      line: { color: lineColor, width: 2.5 },
-      marker: { color: lineColor, size: 5 },
-      hovertemplate: '%{x} nm: %{y:.3f}<extra></extra>',
-    },
-    {
-      x: [970],
-      y: [r970],
-      type: 'scatter',
-      mode: 'markers',
-      name: '970 nm (interpolated)',
-      marker: { color: '#3b82f6', size: 9, symbol: 'diamond' },
-      hovertemplate: '970 nm (interp.): %{y:.3f}<extra></extra>',
-    },
-  ];
-
-  const shapes: Partial<Shape>[] = [
-    {
-      type: 'line',
-      x0: 680,
-      x1: 680,
-      y0: 0,
-      y1: 1,
-      yref: 'paper',
-      line: { color: '#d64545', width: 1.5, dash: 'dash' },
-    },
-    {
-      type: 'rect',
-      x0: 960,
-      x1: 980,
-      y0: 0,
-      y1: 1,
-      yref: 'paper',
-      fillcolor: 'rgba(59,130,246,0.12)',
-      line: { width: 0 },
-    },
-  ];
-
-  const annotations: Partial<Annotation>[] = [
-    {
-      x: 680,
-      y: 1.05,
-      yref: 'paper',
-      text: '680 nm (lignin)',
-      showarrow: false,
-      font: { size: 10, color: '#d64545' },
-      xanchor: 'center',
-    },
-    {
-      x: 970,
-      y: 1.05,
-      yref: 'paper',
-      text: '960–980 nm (water)',
-      showarrow: false,
-      font: { size: 10, color: '#3b82f6' },
-      xanchor: 'center',
-    },
-  ];
-
-  const layout: Partial<Layout> = {
-    paper_bgcolor: 'transparent',
-    plot_bgcolor: 'transparent',
-    font: { family: 'DM Sans, system-ui, sans-serif', size: 12, color: textColor },
-    margin: { l: 50, r: 20, t: 48, b: 56 },
-    xaxis: {
-      title: { text: 'Wavelength (nm)' },
-      gridcolor: gridColor,
-      range: [390, 1010],
-      tickmode: 'linear',
-      dtick: 100,
-    },
-    yaxis: {
-      title: { text: 'Reflectance' },
-      gridcolor: gridColor,
-      range: [0, Math.max(0.5, ...reflectances) * 1.15],
-    },
-    shapes,
-    annotations,
-    legend: {
-      orientation: 'h',
-      x: 0,
-      y: -0.22,
-      font: { size: 11 },
-    },
-    showlegend: true,
-    hovermode: 'x unified',
-  };
+  const maxY = Math.max(0.5, ...bands.map((b) => b.reflectance)) * 1.15;
 
   return (
     <Card className="stack stack--4">
@@ -133,7 +47,7 @@ export const SpectralChart: React.FC<SpectralChartProps> = ({ bands, moisture_co
         <div>
           <h3>Estimated Spectral Profile (400–1000 nm)</h3>
           <p className="text-xs text-muted">
-            970 nm water dip is interpolated from 960 nm and 980 nm bands. Simulated estimate from RGB — not a spectrometer reading.
+            970 nm water dip ({r970.toFixed(3)}) is interpolated from 960 nm and 980 nm bands. Simulated estimate from RGB — not a spectrometer reading.
           </p>
         </div>
 
@@ -159,14 +73,60 @@ export const SpectralChart: React.FC<SpectralChartProps> = ({ bands, moisture_co
         Domain shift applies when Agro-HSR sweet-potato checkpoints or crop-adaptive RGB heuristics are active.
       </Alert>
 
-      <Suspense fallback={<Skeleton height={280} label="Loading spectral chart" />}>
-        <Plot
-          data={traces}
-          layout={layout}
-          config={{ responsive: true, displayModeBar: false }}
-          style={{ width: '100%', height: 290 }}
-        />
-      </Suspense>
+      <div style={{ width: '100%', height: 290 }}>
+        <ResponsiveContainer width="100%" height="100%">
+          <LineChart data={bands} margin={{ top: 20, right: 20, left: 4, bottom: 20 }}>
+            <CartesianGrid stroke={gridColor} strokeDasharray="3 3" />
+            <XAxis
+              dataKey="wavelength_nm"
+              type="number"
+              domain={[390, 1010]}
+              tick={{ fill: textColor, fontSize: 12 }}
+              label={{ value: 'Wavelength (nm)', position: 'insideBottom', offset: -10, fill: textColor, fontSize: 12 }}
+            />
+            <YAxis
+              domain={[0, Number(maxY.toFixed(2))]}
+              tick={{ fill: textColor, fontSize: 12 }}
+              label={{ value: 'Reflectance', angle: -90, position: 'insideLeft', fill: textColor, fontSize: 12 }}
+            />
+            <Tooltip
+              formatter={(value) => [Number(value ?? 0).toFixed(3), 'Reflectance']}
+              labelFormatter={(nm) => `${String(nm)} nm`}
+              contentStyle={{
+                backgroundColor: isDark ? '#141c17' : '#ffffff',
+                borderColor: gridColor,
+                color: textColor,
+              }}
+            />
+            <Legend verticalAlign="top" height={32} />
+            <ReferenceArea x1={960} x2={980} fill="rgba(59,130,246,0.14)" />
+            <ReferenceLine
+              x={680}
+              stroke="#d64545"
+              strokeDasharray="4 4"
+              label={{ value: '680 nm lignin', position: 'top', fill: '#d64545', fontSize: 11 }}
+            />
+            <ReferenceDot
+              x={970}
+              y={r970}
+              r={5}
+              fill="#3b82f6"
+              stroke="#ffffff"
+              strokeWidth={1.5}
+              label={{ value: '970 nm interp.', position: 'top', fill: '#3b82f6', fontSize: 11 }}
+            />
+            <Line
+              type="monotone"
+              dataKey="reflectance"
+              name="Estimated reflectance (400–1000 nm)"
+              stroke={lineColor}
+              strokeWidth={2.5}
+              dot={{ r: 3, fill: lineColor }}
+              activeDot={{ r: 5 }}
+            />
+          </LineChart>
+        </ResponsiveContainer>
+      </div>
     </Card>
   );
 };

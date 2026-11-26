@@ -4,10 +4,36 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="index, follow" />
     <meta name="theme-color" content="#315c46" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <title>AgriBiochar Intelligence — Field Analysis & Biochar Platform</title>
-    <meta name="description" content="Smartphone-based crop residue analysis: estimate biochar yield, spectral profile, and get crop rotation advice from a single field photograph." />
+    <title>AgriBiochar Intelligence — Field Analysis &amp; Biochar Platform</title>
+    <meta
+      name="description"
+      content="Smartphone-based agricultural residue characterization, biomass estimation, biochar yield forecasting, process optimization, and agronomic rotation advisory."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="AgriBiochar Intelligence — Field Analysis & Biochar Platform" />
+    <meta
+      property="og:description"
+      content="Analyze crop residues, simulate pyrolysis scenarios, optimize parameters, and estimate economic and carbon outcomes."
+    />
+    <script>
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.getRegistrations().then(function (registrations) {
+          for (var i = 0; i < registrations.length; i++) {
+            registrations[i].unregister();
+          }
+        }).catch(function () {});
+      }
+      if ('caches' in window) {
+        caches.keys().then(function (names) {
+          for (var i = 0; i < names.length; i++) {
+            caches.delete(names[i]);
+          }
+        }).catch(function () {});
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>
