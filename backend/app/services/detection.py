@@ -78,5 +78,5 @@ def detect_residues(bgr: np.ndarray, conf: float = 0.25) -> dict:
         "instance_count": len(detections),
         "detections": detections,
         "elapsed_ms": round((time.perf_counter() - t0) * 1e3, 1),
-        "note": "Experimental YOLO11 detection across crop/weed/straw_residue/other classes (1-epoch baseline unless retrained).",
+        "note": "YOLO11n 12-epoch checkpoint (detector_clean): straw_residue mAP@50=0.522, overall 4-class mAP@50=0.1967.",
     }

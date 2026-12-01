@@ -138,9 +138,10 @@ def generate_report(analysis: dict, include_spectral: bool = True) -> bytes:
 
     # ---- Title ----
     story.append(Paragraph("Agri-Residue Biochar Analysis Report", heading1))
+    crop_label = analysis.get("detected_crop_variety") or analysis.get("crop", "?")
     story.append(Paragraph(
         f"<b>Date:</b> {datetime.now():%Y-%m-%d %H:%M}  |  "
-        f"<b>Crop:</b> {analysis.get('crop','?')}  |  "
+        f"<b>Crop:</b> {crop_label}  |  "
         f"<b>Area:</b> {analysis.get('area_m2', 1.0):.2f} m²  |  "
         f"<b>Mode:</b> {analysis.get('mode','?').upper()}",
         body

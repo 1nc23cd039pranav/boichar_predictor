@@ -33,7 +33,18 @@ def evaluate_detector(data_yaml: Path | None = None, ckpt_path: Path | None = No
 
     from ultralytics import YOLO
     model = YOLO(str(weights))
-    metrics = model.val(data=str(clean_yaml), split="test", imgsz=320, batch=16, device="cpu", workers=0, plots=False)
+    metrics = model.val(
+        data=str(clean_yaml),
+        split="test",
+        imgsz=320,
+        batch=16,
+        device="cpu",
+        workers=0,
+        plots=False,
+        project=str(CHECKPOINT_DIR),
+        name="yolo_test_val",
+        exist_ok=True,
+    )
     box = metrics.box
     per_class = {}
     try:
@@ -88,6 +99,7 @@ def evaluate_segmentation_real() -> dict:
         return evaluate_segmentation_synthetic()
 
     unet_metrics, hsv_metrics, otsu_metrics = [], [], []
+    by_source: dict[str, list[tuple[float, float, float, float]]] = {}
     mode_used = "demo"
     model_used = "unknown"
 
@@ -105,7 +117,18 @@ def evaluate_segmentation_real() -> dict:
         mode_used = out["mode"]
         model_used = out["model_used"]
         pred_unet = (out["mask"] > 127).astype(np.uint8)
-        unet_metrics.append(_score_mask(pred_unet, gt))
+        sc = _score_mask(pred_unet, gt)
+        unet_metrics.append(sc)
+        src_key = p.stem.split("_")[0]
+        if p.stem.startswith("crop_residue"):
+            src_key = "crop_residue"
+        elif p.stem.startswith("straw_rtpbz"):
+            src_key = "straw_rtpbz"
+        elif p.stem.startswith("agri_waste"):
+            src_key = "agri_waste"
+        elif p.stem.startswith("agri_neg"):
+            src_key = "agri_neg"
+        by_source.setdefault(src_key, []).append(sc)
 
         pred_hsv = (_heuristic_mask(bgr) > 127).astype(np.uint8)
         hsv_metrics.append(_score_mask(pred_hsv, gt))
@@ -129,9 +152,10 @@ def evaluate_segmentation_real() -> dict:
         "status": "evaluated_on_real_residue_masks",
         "mode": mode_used,
         "model_used": model_used,
-        "dataset": f"backend/data/residue_seg/test ({len(unet_metrics)} real polygon-annotated residue images)",
-        "sources": "Roboflow CC BY 4.0 crop_residue + straw_rtpbz (SHA-1 deduplicated across splits)",
+        "dataset": f"backend/data/residue_seg/test ({len(unet_metrics)} real polygon-annotated residue & negative images)",
+        "sources": "Roboflow CC BY 4.0 agriculture_waste + crop_residue + straw_rtpbz (SHA-1 deduplicated across splits)",
         "metrics": _agg(unet_metrics),
+        "per_source": {k: {"n": len(v), **_agg(v)} for k, v in sorted(by_source.items())},
         "baselines": {
             "hsv_excess_red_heuristic": _agg(hsv_metrics),
             "otsu_grayscale_threshold": _agg(otsu_metrics),

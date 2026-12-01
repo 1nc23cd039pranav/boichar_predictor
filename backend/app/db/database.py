@@ -63,5 +63,9 @@ def init_db() -> None:
                     conn.execute(text("ALTER TABLE users ADD COLUMN organization VARCHAR(180)"))
                 if "region" not in cols:
                     conn.execute(text("ALTER TABLE users ADD COLUMN region VARCHAR(120)"))
+                if "preferred_crop" not in cols:
+                    conn.execute(text("ALTER TABLE users ADD COLUMN preferred_crop VARCHAR(64)"))
+                if "is_active" not in cols:
+                    conn.execute(text("ALTER TABLE users ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT 1"))
     except Exception:
         pass

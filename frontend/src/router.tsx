@@ -2,7 +2,7 @@
  * router.tsx - Route-level code-split router using React.lazy + Suspense.
  */
 import { lazy, Suspense, type ReactNode } from 'react';
-import { createBrowserRouter, RouterProvider, Outlet, Navigate } from 'react-router-dom';
+import { createBrowserRouter, RouterProvider, Outlet, Navigate, useLocation } from 'react-router-dom';
 import { Toaster } from 'react-hot-toast';
 import { useAuth } from './context/useAuth';
 import { Nav } from './components/Nav';
@@ -19,7 +19,6 @@ const RegisterPage = lazy(() => import('./pages/RegisterPage').then((m) => ({ de
 const DashboardPage = lazy(() => import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })));
 const HistoryPage = lazy(() => import('./pages/HistoryPage').then((m) => ({ default: m.HistoryPage })));
 const BiomassPage = lazy(() => import('./pages/BiomassPage').then((m) => ({ default: m.BiomassPage })));
-const EconomicsPage = lazy(() => import('./pages/EconomicsPage').then((m) => ({ default: m.EconomicsPage })));
 const CarbonPage = lazy(() => import('./pages/CarbonPage').then((m) => ({ default: m.CarbonPage })));
 const AssistantPage = lazy(() => import('./pages/AssistantPage').then((m) => ({ default: m.AssistantPage })));
 const OptimizerPage = lazy(() => import('./pages/OptimizerPage').then((m) => ({ default: m.OptimizerPage })));
@@ -50,6 +49,16 @@ function RouteFallback() {
 }
 
 function AppLayout() {
+  const { user } = useAuth();
+  const location = useLocation();
+  const isAdminRoute = location.pathname.startsWith('/admin');
+  const isAdminSession = user?.role === 'admin';
+
+  // Keep active Admin session strictly inside /admin (no farmer tools shown to Admin)
+  if (isAdminSession && !isAdminRoute) {
+    return <Navigate to="/admin" replace />;
+  }
+
   return (
     <div className="app-shell">
       <Nav />
@@ -60,7 +69,7 @@ function AppLayout() {
           </Suspense>
         </ErrorBoundary>
       </main>
-      <Footer />
+      {!isAdminRoute && !isAdminSession && <Footer />}
       <Toaster
         position="top-right"
         toastOptions={{
@@ -119,7 +128,6 @@ const router = createBrowserRouter([
         ),
       },
       { path: 'biomass', element: <BiomassPage /> },
-      { path: 'economics', element: <EconomicsPage /> },
       { path: 'carbon', element: <CarbonPage /> },
       { path: 'assistant', element: <AssistantPage /> },
       { path: 'optimizer', element: <OptimizerPage /> },

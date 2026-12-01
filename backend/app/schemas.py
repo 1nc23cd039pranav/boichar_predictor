@@ -119,8 +119,13 @@ class AdvisoryResult(BaseModel):
     fertilizer_plan:   str
     soil_impact:       str
     caveats:           str
+    crop_handling:     str = ""
+    pyrolysis_approach: str = ""
+    soil_application:  str = ""
+    key_risks:         str = ""
     ai_generated:      bool
     fallback_label:    Optional[str] = None
+    advisory_error:    Optional[str] = None
     decision_support_note: str = (
         "This is decision support, not a validated agronomic prescription. "
         "Offsets are illustrative estimates only."
@@ -151,10 +156,17 @@ class DetectionSummary(BaseModel):
 
 
 class AnalysisResponse(BaseModel):
-    mode:                RunMode
-    crop:                CropType
-    area_m2:             float
-    stubble_height_m:    float
+    mode:                   RunMode
+    crop:                   CropType
+    detected_crop_variety:  str = "Detected Crop Residue"
+    residue_type:           str = "Post-harvest crop residue"
+    detection_confidence:   float = 0.0
+    detection_source:       str = "auto"
+    is_crop_image:          bool = True
+    visual_condition:       str = ""
+    non_crop_warning:       Optional[str] = None
+    area_m2:                float
+    stubble_height_m:       float
     calibration:         CalibrationResult
     image_quality:       ImageQualityResult = Field(
         default_factory=lambda: ImageQualityResult(

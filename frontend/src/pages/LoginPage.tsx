@@ -107,7 +107,7 @@ export const LoginPage: React.FC = () => {
               autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="researcher@example.com"
+              placeholder="farmer@example.com"
               required
             />
           </FormField>
@@ -131,7 +131,7 @@ export const LoginPage: React.FC = () => {
         </form>
 
         <p className="auth-card__switch">
-          Need an account? <Link to="/register">Create one →</Link>
+          Need an account? <Link to="/register">Create Farmer Account →</Link>
         </p>
 
         <div className="auth-card__divider">or continue without an account</div>

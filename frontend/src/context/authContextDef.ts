@@ -7,6 +7,8 @@ export interface User {
   role: string;
   organization?: string | null;
   region?: string | null;
+  preferred_crop?: string | null;
+  is_active?: boolean;
   created_at: string;
 }
 
@@ -24,7 +26,8 @@ export interface AuthContextType {
   loading: boolean;
   savedAccounts: SavedAccount[];
   login: (email: string, password: string) => Promise<void>;
-  register: (name: string, email: string, password: string, role?: string) => Promise<void>;
+  adminLogin: (email: string, password: string) => Promise<void>;
+  register: (name: string, email: string, password: string, region?: string) => Promise<void>;
   logout: () => void;
   updateLocalUser: (nextUser: User) => void;
   removeSavedAccount: (email: string) => void;

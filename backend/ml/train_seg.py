@@ -1,33 +1,29 @@
 """
-train_seg.py - Training script for the residue segmentation model.
+train_seg.py - Fast, augmented ResNet-50 U-Net fine-tuning for multi-crop residue segmentation.
 
-Architecture: U-Net with ImageNet-pretrained ResNet-50 encoder.
-Loss: L_seg = 0.5 * BCE + 0.5 * Dice  (gamma = 0.5)
-Baselines trained in the same script: MobileNetV2-UNet and Otsu threshold.
-
-NOTE: This script requires actual training data (CropAndWeed or a residue
-      dataset). See docs/data_card.md for dataset details and download instructions.
-      Without data, the script will exit cleanly with an informative message.
+Fixes previous domain collapse where seg_resnet50.pt overfit to round hay bales (straw_rtpbz)
+and missed open-field straw / wheat / paddy / sugarcane / corn residue:
+  - Uses balanced stratified WeightedRandomSampler across agriculture_waste (Wheat Straw,
+    Paddy Straw, Corn Cobs, Rice Husk, SugarCane), crop_residue field stubble, negatives, and straw_rtpbz.
+  - Strong geometric + photometric augmentations + procedural straw texture mixing.
+  - Fine-tunes ResNet-50 layer4 + U-Net decoder with CosineAnnealingLR and AdamW from local weights.
 """
 from __future__ import annotations
 
 import argparse
-import json
-import os
+import random
 import sys
 import time
 from pathlib import Path
 
+import cv2
 import numpy as np
 
-# ---------------------------------------------------------------------------
-# Check dependencies
-# ---------------------------------------------------------------------------
 try:
     import torch
     import torch.nn as nn
     import torch.optim as optim
-    from torch.utils.data import DataLoader
+    from torch.utils.data import DataLoader, WeightedRandomSampler
     TORCH_OK = True
 except (ImportError, OSError):
     TORCH_OK = False
@@ -41,269 +37,347 @@ except (ImportError, OSError):
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from app.config import GLOBAL_SEED, CHECKPOINT_DIR
-
-SEEDS = [42, 123, 999]
+from app.config import CHECKPOINT_DIR
 
 if not TORCH_OK:
-    raise SystemExit(
-        "PyTorch could not be loaded. Install a compatible PyTorch build or run "
-        "training in an environment without the Windows DLL application-control restriction."
-    )
+    raise SystemExit("PyTorch could not be loaded.")
+
+IMAGENET_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
+IMAGENET_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 
 
-class VegetationMaskDataset:
-    """Loads prepared CropAndWeed image/mask pairs as binary vegetation masks."""
-    def __init__(self, split_dir: Path, image_size: int = 256):
-        self.image_paths = sorted((split_dir / "images").glob("*"))
-        self.mask_dir = split_dir / "masks"
+def _synthesize_procedural_straw(size: int = 256) -> tuple[np.ndarray, np.ndarray]:
+    """Generate diverse randomized straw/stubble over soil (or dense straw mat) training sample."""
+    bgr = np.zeros((size, size, 3), dtype=np.uint8)
+    mask = np.zeros((size, size), dtype=np.uint8)
+
+    if random.random() < 0.25:
+        base_color = (
+            random.randint(25, 55),
+            random.randint(70, 125),
+            random.randint(30, 60),
+        )
+    else:
+        b = random.randint(28, 72)
+        g = b + random.randint(10, 28)
+        r = g + random.randint(12, 32)
+        base_color = (b, min(255, g), min(255, r))
+    bgr[:, :] = base_color
+
+    noise = np.random.randint(-14, 15, (size, size, 3), dtype=np.int16)
+    bgr = np.clip(bgr.astype(np.int16) + noise, 0, 255).astype(np.uint8)
+
+    dense_mat = random.random() < 0.35
+    num_fibers = random.randint(260, 520) if dense_mat else random.randint(50, 220)
+    for _ in range(num_fibers):
+        x1 = random.randint(-20, size + 20)
+        y1 = random.randint(-20, size + 20)
+        ang = random.uniform(0, 2 * np.pi)
+        ln = random.uniform(20, 95)
+        x2 = int(x1 + np.cos(ang) * ln)
+        y2 = int(y1 + np.sin(ang) * ln)
+        thickness = random.randint(2, 5)
+        s_r = random.randint(175, 238)
+        s_g = int(s_r * random.uniform(0.76, 0.92))
+        s_b = int(s_g * random.uniform(0.45, 0.72))
+        cv2.line(bgr, (x1, y1), (x2, y2), (s_b, s_g, s_r), thickness, lineType=cv2.LINE_AA)
+        cv2.line(mask, (x1, y1), (x2, y2), 255, thickness)
+
+    if dense_mat:
+        mask = cv2.dilate(mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)), iterations=1)
+    return bgr, mask
+
+
+class ResidueSegmentationDataset:
+    """Loads residue image/mask pairs with geometric + photometric training augmentations."""
+
+    def __init__(self, split_dir: Path, image_size: int = 256, augment: bool = False):
         self.image_size = image_size
+        self.augment = augment
+        self.mask_dir = split_dir / "masks"
         self.image_paths = [
-            path for path in self.image_paths
-            if path.suffix.lower() in {".jpg", ".jpeg", ".png", ".bmp"}
-            and (self.mask_dir / f"{path.stem}.png").exists()
+            p
+            for p in sorted((split_dir / "images").glob("*"))
+            if p.suffix.lower() in {".jpg", ".jpeg", ".png", ".bmp"}
+            and (self.mask_dir / f"{p.stem}.png").exists()
         ]
         if not self.image_paths:
             raise RuntimeError(f"No prepared image/mask pairs found in {split_dir}")
 
+    def sample_weights(self) -> list[float]:
+        weights: list[float] = []
+        for p in self.image_paths:
+            name = p.stem
+            if name.startswith("crop_residue"):
+                weights.append(2.0)
+            elif name.startswith("agri_waste"):
+                weights.append(2.2)
+            elif name.startswith("agri_neg"):
+                weights.append(1.4)
+            else:
+                weights.append(0.75)
+        return weights
+
     def __len__(self):
         return len(self.image_paths)
 
+    def _augment_pair(self, bgr: np.ndarray, mask: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        h, w = bgr.shape[:2]
+
+        if random.random() < 0.12:
+            bgr, mask = _synthesize_procedural_straw(self.image_size)
+            h, w = bgr.shape[:2]
+
+        if random.random() < 0.5:
+            bgr = cv2.flip(bgr, 1)
+            mask = cv2.flip(mask, 1)
+        if random.random() < 0.5:
+            bgr = cv2.flip(bgr, 0)
+            mask = cv2.flip(mask, 0)
+        k = random.randint(0, 3)
+        if k > 0:
+            bgr = np.rot90(bgr, k).copy()
+            mask = np.rot90(mask, k).copy()
+
+        if random.random() < 0.55:
+            scale = random.uniform(0.55, 0.92)
+            ch, cw = max(32, int(h * scale)), max(32, int(w * scale))
+            y0 = random.randint(0, max(0, h - ch))
+            x0 = random.randint(0, max(0, w - cw))
+            bgr = cv2.resize(bgr[y0 : y0 + ch, x0 : x0 + cw], (w, h), interpolation=cv2.INTER_LINEAR)
+            mask = cv2.resize(mask[y0 : y0 + ch, x0 : x0 + cw], (w, h), interpolation=cv2.INTER_NEAREST)
+
+        if random.random() < 0.75:
+            alpha = random.uniform(0.75, 1.30)
+            beta = random.uniform(-24, 24)
+            bgr = np.clip(bgr.astype(np.float32) * alpha + beta, 0, 255).astype(np.uint8)
+
+            hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV).astype(np.int16)
+            hsv[:, :, 0] = (hsv[:, :, 0] + random.randint(-7, 7)) % 180
+            hsv[:, :, 1] = np.clip(hsv[:, :, 1] * random.uniform(0.75, 1.25), 0, 255)
+            bgr = cv2.cvtColor(hsv.astype(np.uint8), cv2.COLOR_HSV2BGR)
+
+        if random.random() < 0.15:
+            bgr = cv2.GaussianBlur(bgr, (3, 3), 0)
+
+        return bgr, mask
+
     def __getitem__(self, index):
-        import cv2
-        import torch
         image_path = self.image_paths[index]
-        image = cv2.imread(str(image_path), cv2.IMREAD_COLOR)
+        bgr = cv2.imread(str(image_path), cv2.IMREAD_COLOR)
         mask = cv2.imread(str(self.mask_dir / f"{image_path.stem}.png"), cv2.IMREAD_GRAYSCALE)
-        if image is None or mask is None:
+        if bgr is None or mask is None:
             raise RuntimeError(f"Could not read training pair for {image_path}")
-        image = cv2.resize(image, (self.image_size, self.image_size))
-        mask = cv2.resize(mask, (self.image_size, self.image_size), interpolation=cv2.INTER_NEAREST)
-        rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
-        tensor = torch.from_numpy(rgb.transpose(2, 0, 1))
-        tensor = (tensor - torch.tensor([0.485, 0.456, 0.406])[:, None, None]) / torch.tensor([0.229, 0.224, 0.225])[:, None, None]
-        return tensor, torch.from_numpy((mask > 0).astype(np.float32)[None])
+
+        if bgr.shape[:2] != (self.image_size, self.image_size):
+            bgr = cv2.resize(bgr, (self.image_size, self.image_size), interpolation=cv2.INTER_AREA)
+            mask = cv2.resize(mask, (self.image_size, self.image_size), interpolation=cv2.INTER_NEAREST)
+
+        if self.augment:
+            bgr, mask = self._augment_pair(bgr, mask)
+
+        rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
+        norm_rgb = (rgb - IMAGENET_MEAN) / IMAGENET_STD
+        tensor = torch.from_numpy(norm_rgb.transpose(2, 0, 1).copy())
+        target = torch.from_numpy((mask > 127).astype(np.float32)[None].copy())
+        return tensor, target, image_path.stem
 
 
 def set_seed(seed: int):
-    import random
     random.seed(seed)
     np.random.seed(seed)
-    if TORCH_OK:
-        torch.manual_seed(seed)
-        if torch.cuda.is_available():
-            torch.cuda.manual_seed_all(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
 
 
-# ---------------------------------------------------------------------------
-# Loss
-# ---------------------------------------------------------------------------
+class BCEDiceLoss(nn.Module):
+    """Balanced BCEWithLogits + per-image Dice loss for sparse and dense residue."""
 
-class CombinedLoss(nn.Module):
-    """L_seg = gamma * BCE + (1 - gamma) * Tversky(alpha, beta)."""
-    def __init__(self, gamma: float = 0.45, alpha: float = 0.55, beta: float = 0.45):
+    def __init__(self, bce_weight: float = 0.45):
         super().__init__()
-        self.gamma = gamma
-        self.alpha = alpha
-        self.beta  = beta
-        self.bce   = nn.BCEWithLogitsLoss()
+        self.bce_weight = bce_weight
+        self.bce = nn.BCEWithLogitsLoss()
 
     def forward(self, logits: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
-        bce_loss  = self.bce(logits, targets.float())
-        probs     = torch.sigmoid(logits)
-        smooth    = 1e-6
-        tp        = (probs * targets).sum(dim=(2, 3))
-        fp        = (probs * (1.0 - targets)).sum(dim=(2, 3))
-        fn        = ((1.0 - probs) * targets).sum(dim=(2, 3))
-        tversky   = 1.0 - (tp + smooth) / (tp + self.alpha * fp + self.beta * fn + smooth)
-        return self.gamma * bce_loss + (1.0 - self.gamma) * tversky.mean()
+        bce_loss = self.bce(logits, targets.float())
+        probs = torch.sigmoid(logits)
+        smooth = 1.0
+        inter = (probs * targets).sum(dim=(1, 2, 3))
+        denom = probs.sum(dim=(1, 2, 3)) + targets.sum(dim=(1, 2, 3))
+        dice_loss = 1.0 - (2.0 * inter + smooth) / (denom + smooth)
+        return self.bce_weight * bce_loss + (1.0 - self.bce_weight) * dice_loss.mean()
 
 
-# ---------------------------------------------------------------------------
-# Metrics
-# ---------------------------------------------------------------------------
-
-def compute_dice_miou(preds: np.ndarray, targets: np.ndarray) -> tuple[float, float]:
-    """Compute binary Dice and mIoU. Both arrays are binary (0/1)."""
+def compute_dice_iou(preds: np.ndarray, targets: np.ndarray) -> tuple[float, float]:
     smooth = 1e-6
-    inter  = (preds * targets).sum()
-    dice   = (2 * inter + smooth) / (preds.sum() + targets.sum() + smooth)
-    union  = (preds | targets).sum()
-    iou    = (inter + smooth) / (union + smooth)
-    bg_inter = ((1 - preds) * (1 - targets)).sum()
-    bg_union = ((1 - preds) | (1 - targets)).sum()
-    bg_iou   = (bg_inter + smooth) / (bg_union + smooth)
-    miou     = (iou + bg_iou) / 2.0
-    return float(dice), float(miou)
+    inter = int((preds & targets).sum())
+    union = int((preds | targets).sum())
+    dice = (2.0 * inter + smooth) / (int(preds.sum()) + int(targets.sum()) + smooth)
+    iou = (inter + smooth) / (union + smooth)
+    return float(dice), float(iou)
 
 
-# ---------------------------------------------------------------------------
-# Otsu baseline
-# ---------------------------------------------------------------------------
-
-def otsu_evaluate(val_loader) -> tuple[float, float]:
-    """Compute Dice/mIoU for Otsu thresholding on the G channel."""
-    import cv2
-    all_dice, all_miou = [], []
-    for images, masks in val_loader:
-        for img, mask in zip(images, masks):
-            np_img  = (img.numpy().transpose(1, 2, 0) * 255).astype(np.uint8)
-            gray    = cv2.cvtColor(np_img, cv2.COLOR_RGB2GRAY)
-            _, thresh = cv2.threshold(gray, 0, 255, cv2.THRESH_OTSU)
-            pred    = (thresh > 0).astype(np.int32)
-            tgt     = (mask.numpy() > 0).astype(np.int32)
-            d, m    = compute_dice_miou(pred, tgt)
-            all_dice.append(d); all_miou.append(m)
-    return float(np.mean(all_dice)), float(np.mean(all_miou))
-
-
-# ---------------------------------------------------------------------------
-# Training loop
-# ---------------------------------------------------------------------------
-
-def train_one_model(encoder: str, seed: int, num_epochs: int, lr: float,
-                    train_loader, val_loader, device: str, out_dir: Path,
-                    resume_jit: Path | None = None, freeze_encoder: bool = False):
-    """Train or fine-tune a U-Net variant and return best val Dice."""
+def train_and_save(
+    data_dir: Path,
+    epochs: int = 5,
+    batch_size: int = 8,
+    samples_per_epoch: int = 240,
+    image_size: int = 256,
+    lr: float = 3.0e-4,
+    seed: int = 42,
+    resume_jit: Path | None = None,
+) -> float:
     if not (TORCH_OK and SMP_OK):
-        print(f"  [SKIP] PyTorch or SMP not available.")
-        return 0.0
+        raise RuntimeError("PyTorch or segmentation_models_pytorch missing.")
 
+    cv2.setNumThreads(0)
+    torch.set_num_threads(8)
     set_seed(seed)
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    print(f"Device: {device} | Torch threads: {torch.get_num_threads()}", flush=True)
+
+    train_ds = ResidueSegmentationDataset(data_dir / "train", image_size=image_size, augment=True)
+    val_ds = ResidueSegmentationDataset(data_dir / "val", image_size=image_size, augment=False)
+
+    sampler = WeightedRandomSampler(
+        weights=train_ds.sample_weights(),
+        num_samples=min(samples_per_epoch, len(train_ds)),
+        replacement=True,
+    )
+    train_loader = DataLoader(train_ds, batch_size=batch_size, sampler=sampler, num_workers=0)
+    val_loader = DataLoader(val_ds, batch_size=batch_size, shuffle=False, num_workers=0)
+    print(
+        f"Train pool: {len(train_ds)} (samples/epoch={min(samples_per_epoch, len(train_ds))}) | Val: {len(val_ds)}",
+        flush=True,
+    )
+
+    use_local = resume_jit is not None and resume_jit.exists()
     model = smp.Unet(
-        encoder_name=encoder,
-        encoder_weights=None if resume_jit else "imagenet",
+        encoder_name="resnet50",
+        encoder_weights=None if use_local else "imagenet",
         in_channels=3,
         classes=1,
     ).to(device)
 
-    if resume_jit is not None and resume_jit.exists():
+    if use_local:
         jit_m = torch.jit.load(str(resume_jit), map_location=device)
         model.load_state_dict(jit_m.state_dict(), strict=True)
-        print(f"    Loaded warm-start weights from {resume_jit.name}", flush=True)
+        print(f"Loaded local ResNet-50 U-Net warm start from {resume_jit}", flush=True)
 
-    if freeze_encoder:
-        for p in model.encoder.parameters():
-            p.requires_grad = False
-        trainable_params = [p for p in model.parameters() if p.requires_grad]
-    else:
-        trainable_params = list(model.parameters())
-
-    loss_fn = CombinedLoss(gamma=0.45, alpha=0.58, beta=0.42) if freeze_encoder else CombinedLoss()
-    optim_  = optim.Adam(trainable_params, lr=lr)
-    scaler  = torch.cuda.amp.GradScaler() if device != "cpu" else None
-
-    best_dice = 0.0
-    patience  = 10
-    no_improve = 0
-
-    for epoch in range(1, num_epochs + 1):
-        model.train()
-        if freeze_encoder:
-            model.encoder.eval()
-        for images, masks in train_loader:
-            images, masks = images.to(device), masks.to(device)
-            optim_.zero_grad()
-            if scaler:
-                with torch.cuda.amp.autocast():
-                    logits = model(images)
-                    loss   = loss_fn(logits, masks)
-                scaler.scale(loss).backward()
-                scaler.step(optim_)
-                scaler.update()
-            else:
-                logits = model(images)
-                loss   = loss_fn(logits, masks)
-                loss.backward()
-                optim_.step()
-
-        # Validation
-        model.eval()
-        dice_scores = []
-        with torch.no_grad():
-            for images, masks in val_loader:
-                images, masks = images.to(device), masks.to(device)
-                logits = model(images)
-                preds  = (torch.sigmoid(logits) > 0.5).cpu().numpy().astype(np.int32)
-                tgts   = masks.cpu().numpy().astype(np.int32)
-                for p, t in zip(preds, tgts):
-                    d, _ = compute_dice_miou(p[0], t[0])
-                    dice_scores.append(d)
-        val_dice = float(np.mean(dice_scores))
-        print(f"    Epoch {epoch:3d} | val_dice={val_dice:.4f}")
-
-        if val_dice > best_dice:
-            best_dice = val_dice
-            no_improve = 0
-            torch.jit.script(model).save(str(out_dir / f"seg_{encoder.replace('-','_')}_seed{seed}.pt"))
+    # Fine-tune layer4 + full decoder (optimal speed + representation adaptation on CPU)
+    encoder_ft_params = []
+    for name, p in model.encoder.named_parameters():
+        if name.startswith("layer4"):
+            p.requires_grad = True
+            encoder_ft_params.append(p)
         else:
-            no_improve += 1
-            if no_improve >= patience:
-                print(f"    Early stopping at epoch {epoch}.")
-                break
+            p.requires_grad = False
+
+    decoder_params = list(model.decoder.parameters()) + list(model.segmentation_head.parameters())
+    for p in decoder_params:
+        p.requires_grad = True
+
+    optimizer = optim.AdamW(
+        [
+            {"params": decoder_params, "lr": lr},
+            {"params": encoder_ft_params, "lr": lr * 0.35},
+        ],
+        weight_decay=1e-4,
+    )
+    scheduler = optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(1, epochs), eta_min=2e-5)
+    loss_fn = BCEDiceLoss(bce_weight=0.45)
+
+    CHECKPOINT_DIR.mkdir(parents=True, exist_ok=True)
+    target_path = CHECKPOINT_DIR / "seg_resnet50.pt"
+    best_dice = -1.0
+
+    for epoch in range(1, epochs + 1):
+        t_ep = time.perf_counter()
+        model.train()
+        for name, mod in model.encoder.named_modules():
+            if not name.startswith("layer4") and isinstance(mod, nn.BatchNorm2d):
+                mod.eval()
+
+        train_losses = []
+        for step_idx, (images, masks, _) in enumerate(train_loader, 1):
+            images, masks = images.to(device), masks.to(device)
+            optimizer.zero_grad()
+            logits = model(images)
+            loss = loss_fn(logits, masks)
+            loss.backward()
+            optimizer.step()
+            train_losses.append(float(loss.item()))
+            if step_idx % 10 == 0 or step_idx == len(train_loader):
+                print(
+                    f"  Epoch {epoch}/{epochs} step {step_idx}/{len(train_loader)} loss={train_losses[-1]:.4f}",
+                    flush=True,
+                )
+
+        scheduler.step()
+
+        model.eval()
+        val_dices = []
+        val_ious = []
+        aw_dices = []
+        with torch.no_grad():
+            for images, masks, stems in val_loader:
+                images = images.to(device)
+                logits = model(images)
+                preds = (torch.sigmoid(logits) > 0.5).cpu().numpy().astype(np.uint8)
+                tgts = (masks.numpy() > 0.5).astype(np.uint8)
+                for p, t, st in zip(preds, tgts, stems):
+                    d, iou = compute_dice_iou(p[0], t[0])
+                    val_dices.append(d)
+                    val_ious.append(iou)
+                    if st.startswith("agri_waste"):
+                        aw_dices.append(d)
+
+        mean_loss = float(np.mean(train_losses))
+        mean_dice = float(np.mean(val_dices))
+        mean_iou = float(np.mean(val_ious))
+        aw_dice = float(np.mean(aw_dices)) if aw_dices else mean_dice
+        dt = time.perf_counter() - t_ep
+        print(
+            f"  Epoch {epoch:2d}/{epochs} | loss={mean_loss:.4f} | val_dice={mean_dice:.4f} | val_iou={mean_iou:.4f} | agri_waste_dice={aw_dice:.4f} ({dt:.1f}s)",
+            flush=True,
+        )
+
+        # Save if overall weighted quality improves
+        score = 0.55 * aw_dice + 0.45 * mean_dice
+        if score > best_dice:
+            best_dice = score
+            scripted = torch.jit.script(model.cpu())
+            scripted.save(str(target_path))
+            model.to(device)
+            print(f"    -> Saved improved checkpoint to {target_path} (combined={score:.4f})", flush=True)
 
     return best_dice
 
 
-# ---------------------------------------------------------------------------
-# Main
-# ---------------------------------------------------------------------------
-
 def main():
-    parser = argparse.ArgumentParser(description="Train segmentation models.")
-    parser.add_argument("--data-dir",   default=str(ROOT.parent / "data" / "processed"))
-    parser.add_argument("--epochs",     type=int, default=50)
-    parser.add_argument("--lr",         type=float, default=1e-4)
+    parser = argparse.ArgumentParser(description="Train multi-crop ResNet-50 U-Net residue segmentation model.")
+    parser.add_argument("--data-dir", default=str(ROOT / "data" / "residue_seg"))
+    parser.add_argument("--epochs", type=int, default=5)
     parser.add_argument("--batch-size", type=int, default=8)
+    parser.add_argument("--samples-per-epoch", type=int, default=240)
+    parser.add_argument("--lr", type=float, default=3.0e-4)
     parser.add_argument("--image-size", type=int, default=256)
-    parser.add_argument("--encoder", choices=["resnet50", "mobilenet_v2"], default="resnet50")
-    parser.add_argument("--seeds", type=int, nargs="+", default=SEEDS)
-    parser.add_argument("--resume-jit", type=Path, default=None)
-    parser.add_argument("--freeze-encoder", action="store_true")
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--resume-jit", type=Path, default=CHECKPOINT_DIR / "seg_resnet50.pt")
     args = parser.parse_args()
 
-    data_path = Path(args.data_dir)
-    if not (data_path / "train").exists():
-        print(
-            f"[WARN] Training data not found at {data_path}/train.\n"
-            "Download CropAndWeed (or a residue dataset) and run the data loader first.\n"
-            "See docs/data_card.md for instructions.\n"
-            "Exiting without training."
-        )
-        sys.exit(0)
-
-    device = "cuda" if (TORCH_OK and torch.cuda.is_available()) else "cpu"
-    print(f"Device: {device}")
-    CHECKPOINT_DIR.mkdir(exist_ok=True)
-
-    results = {}
-
-    from torch.utils.data import DataLoader
-    train_ds = VegetationMaskDataset(data_path / "train", args.image_size)
-    val_ds = VegetationMaskDataset(data_path / "val", args.image_size)
-    train_loader = DataLoader(train_ds, batch_size=args.batch_size, shuffle=True, num_workers=0)
-    val_loader = DataLoader(val_ds, batch_size=args.batch_size, shuffle=False, num_workers=0)
-
-    for encoder in [args.encoder]:
-        results[encoder] = []
-        for seed in args.seeds:
-            print(f"\n=== {encoder}, seed={seed} ===", flush=True)
-            dice = train_one_model(encoder, seed, args.epochs, args.lr,
-                                   train_loader, val_loader, device, CHECKPOINT_DIR,
-                                   resume_jit=args.resume_jit, freeze_encoder=args.freeze_encoder)
-            results[encoder].append(dice)
-        print(f"{encoder}: mean Dice = {np.mean(results[encoder]):.4f} ± {np.std(results[encoder]):.4f}")
-        if encoder == "resnet50":
-            best_path = CHECKPOINT_DIR / f"seg_{encoder}_seed{args.seeds[0]}.pt"
-            target_path = CHECKPOINT_DIR / "seg_resnet50.pt"
-            if best_path.exists():
-                best_path.replace(target_path)
-
-    # Save results
-    out_path = ROOT.parent / "docs" / "seg_results_raw.json"
-    with open(out_path, "w") as f:
-        json.dump(results, f, indent=2)
-    print(f"\nResults saved to {out_path}")
+    best = train_and_save(
+        Path(args.data_dir),
+        epochs=args.epochs,
+        batch_size=args.batch_size,
+        samples_per_epoch=args.samples_per_epoch,
+        image_size=args.image_size,
+        lr=args.lr,
+        seed=args.seed,
+        resume_jit=args.resume_jit,
+    )
+    print(f"Training complete. Best score = {best:.4f}")
 
 
 if __name__ == "__main__":

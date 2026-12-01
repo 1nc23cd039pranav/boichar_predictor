@@ -16,7 +16,7 @@ const FEATURES: FeatureItem[] = [
   { icon: '🌾', title: 'Residue Analysis', desc: 'Estimate crop residue cover, calibration scale, and spectral proxies from field photos.', link: '/analyze' },
   { icon: '⚖️', title: 'Biomass Estimator', desc: 'Calculate fresh, dry, and collectable biomass using FAO/IPCC RPR coefficients.', link: '/biomass' },
   { icon: '🔥', title: 'Biochar Yield & Uncertainty', desc: 'Monte Carlo pyrolysis yield ranges (P10–P90) with clear methodology disclosures.', link: '/analyze' },
-  { icon: '💰', title: 'Economic Feasibility', desc: 'Screen kiln capital cost, labor, transport, carbon pricing, and ROI per batch.', link: '/economics' },
+  { icon: '🗺️', title: 'Field Registry & Map', desc: 'Track verified farmer plots and regional residue biochar hotspots.', link: '/map' },
   { icon: '🌍', title: 'Carbon Impact', desc: 'Compare pyrolysis carbon sequestration against open-field burning emissions.', link: '/carbon' },
   { icon: '🤖', title: 'AI Assistant', desc: 'Explore agronomic rotation guidance and biochar science interactively.', link: '/assistant' },
 ];
@@ -133,8 +133,8 @@ export const LandingPage: React.FC = () => {
               <Link to="/analyze" className="btn btn--primary btn--lg">
                 Launch Field Analyzer
               </Link>
-              <Link to="/accuracy" className="btn btn--outline btn--lg">
-                View Model Limitations
+              <Link to="/method" className="btn btn--outline btn--lg">
+                Read Methodology
               </Link>
             </div>
           </div>

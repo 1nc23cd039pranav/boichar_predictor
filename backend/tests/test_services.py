@@ -188,21 +188,20 @@ class TestPyrolysis:
 # ---------------------------------------------------------------------------
 
 class TestGeminiAdvisory:
-    """Tests for services/gemini_advisor.py using mock clients."""
+    """Tests for services/gemini_advisor.py."""
 
-    def test_fallback_when_no_key(self, monkeypatch):
+    def test_unavailable_when_no_key(self, monkeypatch):
         monkeypatch.setattr("app.config.GEMINI_API_KEY", "")
-        # Re-import to pick up patched value
-        import importlib
         import app.services.gemini_advisor as ga
-        importlib.reload(ga)
         result = ga.get_advisory(
             crop="wheat", scr=0.5, dry_mass_kg=10.0,
             biochar_yield_kg=2.5, lcr=1.0, mc=0.2,
-            n_offset_pct=15.0, p_offset_pct=8.0
+            n_offset_pct=15.0, p_offset_pct=8.0,
+            detected_crop_variety="Wheat Straw",
         )
         assert result["ai_generated"] is False
-        assert "fallback_label" in result
+        assert result["advisory_error"] is not None
+        assert "Wheat Straw" in result["crop_handling"]
 
     def test_lcr_above_threshold_sets_flag(self):
         from app.services.gemini_advisor import _apply_legume_rule
@@ -218,26 +217,52 @@ class TestGeminiAdvisory:
         assert flag is False
         assert instruction == ""
 
-    def test_fallback_advisory_structure(self):
-        from app.services.gemini_advisor import _fallback_advisory
-        result = _fallback_advisory(
-            crop="rice", scr=0.4, dry_mass_kg=8.0, biochar_yield_kg=2.0,
-            lcr=1.0, mc=0.25, n_offset_pct=12.0, p_offset_pct=6.0,
-            high_cn_flag=False, reason="test",
-        )
-        for key in ["recommended_crop", "reasoning", "fertilizer_plan", "soil_impact", "caveats"]:
-            assert key in result
-        assert result["ai_generated"] is False
+    def test_live_json_parsing_varies_by_crop(self, monkeypatch):
+        import json
+        import app.services.gemini_advisor as ga
 
-    def test_fallback_with_high_cn(self):
-        from app.services.gemini_advisor import _fallback_advisory
-        result = _fallback_advisory(
-            crop="wheat", scr=0.6, dry_mass_kg=12.0, biochar_yield_kg=3.0,
-            lcr=1.6, mc=0.2, n_offset_pct=20.0, p_offset_pct=10.0,
-            high_cn_flag=True, reason="test",
+        def _fake_gen(prompt, **kwargs):
+            if "Wheat Straw" in prompt:
+                payload = {
+                    "recommended_crop": "chickpea",
+                    "crop_handling": "Bale dry Wheat Straw carefully.",
+                    "pyrolysis_approach": "Retort 500 C for Wheat Straw.",
+                    "soil_application": "Pre-charge wheat char with compost.",
+                    "key_risks": "Watch N lock-up for wheat residue.",
+                    "reasoning": "Wheat Straw high LCR suits legume.",
+                    "fertilizer_plan": "Reduce N by 15%.",
+                    "soil_impact": "Boosts water retention.",
+                    "caveats": "Screen only.",
+                }
+            else:
+                payload = {
+                    "recommended_crop": "lentil",
+                    "crop_handling": "Sun-dry moist Rice Paddy Straw first.",
+                    "pyrolysis_approach": "Slow char Rice Paddy Straw with silica control.",
+                    "soil_application": "Blend rice straw biochar for paddy soil.",
+                    "key_risks": "Avoid high-smoke smoldering on wet rice straw.",
+                    "reasoning": "Rice Paddy Straw moisture requires drying.",
+                    "fertilizer_plan": "Reduce N by 12%.",
+                    "soil_impact": "Enhances silica & carbon retention.",
+                    "caveats": "Screen only.",
+                }
+            return json.dumps(payload), "gemini-3.8-flash"
+
+        monkeypatch.setattr(ga, "generate_gemini_content", _fake_gen)
+        w = ga.get_advisory(
+            crop="wheat", scr=0.6, dry_mass_kg=12.0, biochar_yield_kg=3.2,
+            lcr=1.6, mc=0.14, n_offset_pct=15.0, p_offset_pct=8.0,
+            detected_crop_variety="Wheat Straw",
         )
-        # Should recommend a legume
-        assert result["recommended_crop"] in ("chickpea", "soybean")
+        r = ga.get_advisory(
+            crop="rice", scr=0.45, dry_mass_kg=9.0, biochar_yield_kg=2.4,
+            lcr=1.1, mc=0.32, n_offset_pct=12.0, p_offset_pct=6.0,
+            detected_crop_variety="Rice Paddy Straw",
+        )
+        assert w["ai_generated"] is True
+        assert r["ai_generated"] is True
+        assert w["crop_handling"] != r["crop_handling"]
+        assert w["recommended_crop"] != r["recommended_crop"]
 
 
 # ---------------------------------------------------------------------------
@@ -339,3 +364,145 @@ class TestSchemas:
         )
         assert ar.mode == RunMode.demo
         assert ar.crop == CropType.wheat
+
+
+class TestCropVisionAndSecurity:
+    """Tests for services/crop_vision.py and farmer-only registration."""
+
+    def test_auto_crop_detection_distinguishes_crops_and_flags_non_crop(self, monkeypatch):
+        import json
+        import app.services.crop_vision as cv_mod
+
+        def _fake_vision(contents, **kwargs):
+            # Distinguish images deterministically by encoded byte checksum in mock
+            raw = contents[0].inline_data.data
+            if sum(raw[:20]) % 3 == 0:
+                return json.dumps({
+                    "is_crop_or_residue_image": False,
+                    "canonical_crop": "unknown",
+                    "detected_crop_variety": "Non-Agricultural Scene",
+                    "residue_type": "None",
+                    "confidence": 0.92,
+                    "visual_condition": "Flat uniform non-field texture.",
+                    "non_crop_warning": "Uploaded image does not show agricultural crop residue.",
+                }), "gemini-3.8-flash"
+            return json.dumps({
+                "is_crop_or_residue_image": True,
+                "canonical_crop": "rice",
+                "detected_crop_variety": "Rice Paddy Straw",
+                "residue_type": "Scattered paddy straw",
+                "confidence": 0.89,
+                "visual_condition": "Dense pale golden straw with damp lower soil.",
+                "non_crop_warning": None,
+            }), "gemini-3.8-flash"
+
+        monkeypatch.setattr(cv_mod, "generate_gemini_content", _fake_vision)
+        img = np.random.randint(30, 220, (120, 120, 3), dtype=np.uint8)
+        out = cv_mod.auto_detect_crop_and_residue(img)
+        assert "detected_crop_variety" in out
+        assert out["crop"] in (cv_mod.CropType.rice, cv_mod.CropType.unknown)
+        assert 0.0 <= out["detection_confidence"] <= 1.0
+
+        # Check offline flat texture heuristic flags non-crop when vision unavailable
+        def _fail_vision(*args, **kwargs):
+            raise cv_mod.GeminiUnavailableError("offline")
+
+        monkeypatch.setattr(cv_mod, "generate_gemini_content", _fail_vision)
+        flat = np.full((100, 100, 3), 180, dtype=np.uint8)
+        flat_out = cv_mod.auto_detect_crop_and_residue(flat)
+        assert flat_out["is_crop_image"] is False
+        assert flat_out["non_crop_warning"] is not None
+
+    def test_economics_unmounted_and_farmer_role_and_admin_management(self):
+        from app.main import app
+        from app.db.database import SessionLocal
+        from app.routers.auth import RegisterRequest, register, initialize_users_table, ensure_admin_seed
+        from app.routers.admin import (
+            AdminFarmerCreateRequest,
+            AdminFarmerUpdateRequest,
+            AdminLoginRequest,
+            admin_login,
+            create_farmer_by_admin,
+            delete_farmer_by_admin,
+            list_farmers,
+            update_farmer_by_admin,
+        )
+
+        initialize_users_table()
+        ensure_admin_seed()
+        route_paths = set(app.openapi()["paths"].keys())
+        assert "/api/economics" not in route_paths
+        assert "/api/analyze" in route_paths
+        assert "/api/chat" in route_paths
+        assert "/api/admin/login" in route_paths
+        assert "/api/admin/farmers" in route_paths
+
+        # Drive async coroutines cleanly without asyncio.ProactorEventLoop socketpair
+        import uuid
+        def _run_sync(coro):
+            try:
+                coro.send(None)
+            except StopIteration as stop:
+                return stop.value
+            raise RuntimeError("Unexpected pending awaitable")
+
+        spoof_email = f"farmer_check_{uuid.uuid4().hex[:8]}@example.com"
+        spoof_res = _run_sync(
+            register(
+                RegisterRequest(
+                    email=spoof_email,
+                    password="password123",
+                    name="Field Operator",
+                    region="Punjab",
+                    role="admin",
+                )
+            )
+        )
+        assert spoof_res["user"]["role"] == "farmer"
+        assert spoof_res["user"]["region"] == "Punjab"
+
+        with SessionLocal() as db:
+            # Verify creating a second admin is blocked
+            import pytest
+            from fastapi import HTTPException
+            from app.routers.auth import create_user
+            with pytest.raises(HTTPException) as exc_info:
+                create_user(f"second_admin_{uuid.uuid4().hex[:6]}@example.com", "secret123", "Second Admin", "admin")
+            assert exc_info.value.status_code == 403
+
+            adm_res = _run_sync(
+                admin_login(AdminLoginRequest(email="admin@agribiochar.local", password="Admin@12345"), db=db)
+            )
+            assert adm_res["user"]["role"] == "admin"
+            admin_user = adm_res["user"]
+
+            # Clean up synthetic farmer_check user via admin delete
+            assert delete_farmer_by_admin(spoof_res["user"]["id"], admin_user=admin_user, db=db)["status"] == "deleted"
+
+            f_email = f"managed_{uuid.uuid4().hex[:8]}@example.com"
+            created = create_farmer_by_admin(
+                AdminFarmerCreateRequest(
+                    name="Managed Farmer",
+                    email=f_email,
+                    password="secret123",
+                    region="Karnataka",
+                    preferred_crop="Paddy Straw",
+                ),
+                admin_user=admin_user,
+                db=db,
+            )
+            fid = created["farmer"]["id"]
+            listed = list_farmers(search=f_email, status="all", region=None, role="farmer", admin_user=admin_user, db=db)
+            assert any(f["id"] == fid for f in listed["farmers"])
+
+            updated = update_farmer_by_admin(
+                fid,
+                AdminFarmerUpdateRequest(name="Updated Farmer", is_active=False),
+                admin_user=admin_user,
+                db=db,
+            )
+            assert updated["farmer"]["name"] == "Updated Farmer"
+            assert updated["farmer"]["is_active"] is False
+
+            deleted = delete_farmer_by_admin(fid, admin_user=admin_user, db=db)
+            assert deleted["status"] == "deleted"

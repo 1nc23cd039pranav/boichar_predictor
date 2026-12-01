@@ -59,6 +59,14 @@ export const AnalyzePage: React.FC = () => {
     };
   }, [pageState]);
 
+  const handleImageReset = () => {
+    abortRef.current?.abort();
+    setResult(null);
+    setPageState('idle');
+    setErrorMsg('');
+    setPdfError('');
+  };
+
   const handleAnalyze = async (params: Parameters<typeof analyzeField>[0]) => {
     abortRef.current?.abort();
     const controller = new AbortController();
@@ -74,6 +82,27 @@ export const AnalyzePage: React.FC = () => {
     try {
       const res = await analyzeField({ ...params, signal: controller.signal });
       setResult(res);
+      try {
+        sessionStorage.setItem(
+          'biochar_last_analysis',
+          JSON.stringify({
+            crop: res.crop,
+            detected_crop_variety: res.detected_crop_variety,
+            residue_type: res.residue_type,
+            detection_confidence: res.detection_confidence,
+            visual_condition: res.visual_condition,
+            scr_pct: Number((res.segmentation.scr * 100).toFixed(1)),
+            moisture_pct: Number((res.spectral.moisture_content * 100).toFixed(1)),
+            lcr: Number(res.spectral.lcr.toFixed(2)),
+            dry_mass_kg: Number(res.pyrolysis.dry_mass_kg.toFixed(2)),
+            biochar_yield_kg: Number(res.pyrolysis.biochar_yield.central.toFixed(2)),
+            carbon_kg_co2e: Number(res.pyrolysis.carbon_sequestered_kg_co2e.toFixed(2)),
+            recommended_crop: res.advisory.recommended_crop,
+          })
+        );
+      } catch {
+        // Ignore sessionStorage quota issues
+      }
       setPageState('done');
       setTimeout(() => {
         document.getElementById('results-section')?.scrollIntoView({ behavior: 'smooth' });
@@ -115,12 +144,12 @@ export const AnalyzePage: React.FC = () => {
             <div className="section-header__eyebrow">Field analysis / 01</div>
             <h1 className="section-header__title">Turn a field photo into a useful estimate.</h1>
             <p className="section-header__body">
-              Upload a crop-residue photograph, choose your crop type, and inspect estimated residue
-              coverage, spectral proxies, biochar yield ranges, and rotation guidance.
+              Upload or capture a field photo. AgriBiochar automatically identifies the crop variety and
+              residue type, then estimates coverage, spectral proxies, biochar yield ranges, and rotation guidance.
             </p>
             <div className="hero-pills" aria-label="Analysis stages">
-              <span><b>1</b> Select Crop</span>
-              <span><b>2</b> Upload Photo</span>
+              <span><b>1</b> Upload / Capture</span>
+              <span><b>2</b> Auto Crop Detection</span>
               <span><b>3</b> Interactive Insights</span>
             </div>
           </div>
@@ -135,6 +164,7 @@ export const AnalyzePage: React.FC = () => {
             </div>
             <CaptureUploader
               onSubmit={handleAnalyze}
+              onImageChange={handleImageReset}
               loading={pageState === 'loading'}
               onCancel={handleCancel}
             />
@@ -222,6 +252,32 @@ export const AnalyzePage: React.FC = () => {
                 </Alert>
               )}
 
+              {(!result.is_crop_image || result.non_crop_warning) && (
+                <Alert variant="warning" role="alert" title="Non-Crop / Low-Confidence Image Notice:">
+                  {result.non_crop_warning ||
+                    'This image may not depict clear post-harvest crop residue. Please upload a clearer daylight field photo for reliable estimates.'}
+                </Alert>
+              )}
+
+              <div className="detected-crop-card" aria-label="Automatically detected crop variety">
+                <div className="detected-crop-card__meta">
+                  <span className="text-xs text-muted">Auto-Detected Crop Variety &amp; Residue</span>
+                  <div className="detected-crop-card__title">
+                    {result.detected_crop_variety}
+                  </div>
+                  <div className="text-sm text-secondary">
+                    Residue morphology: <strong>{result.residue_type}</strong>
+                    {result.visual_condition ? ` · ${result.visual_condition}` : ''}
+                  </div>
+                </div>
+                <div className="detected-crop-card__badges">
+                  <Badge variant={result.detection_confidence >= 0.7 ? 'success' : 'warning'}>
+                    {(result.detection_confidence * 100).toFixed(0)}% match confidence
+                  </Badge>
+                  <Badge variant="secondary">{result.detection_source}</Badge>
+                </div>
+              </div>
+
               <Card variant="subtle" aria-label="Estimate confidence">
                 <div className="split-row" style={{ alignItems: 'flex-start' }}>
                   <div className="stack stack--2">
@@ -231,13 +287,8 @@ export const AnalyzePage: React.FC = () => {
                       </Badge>
                       {result.classification && (
                         <Badge variant={result.classification.is_supported ? 'success' : 'secondary'}>
-                          Vision ID: {result.classification.predicted_category.replaceAll('_', ' ')} (
+                          Local ID: {result.classification.predicted_category.replaceAll('_', ' ')} (
                           {(result.classification.confidence * 100).toFixed(0)}%)
-                        </Badge>
-                      )}
-                      {result.detections?.available && (
-                        <Badge variant="secondary">
-                          YOLO Detections: {result.detections.instance_count}
                         </Badge>
                       )}
                     </div>
@@ -329,7 +380,6 @@ export const AnalyzePage: React.FC = () => {
                   warpedB64={result.warped_image_b64}
                   overlayB64={result.mask_overlay_b64}
                   cardDetected={result.calibration.detected}
-                  detections={result.detections?.detections}
                 />
               </div>
 
@@ -353,9 +403,11 @@ export const AnalyzePage: React.FC = () => {
               <hr className="divider" />
 
               <AdvisoryCard
+                key={`${result.detected_crop_variety}-${result.segmentation.scr.toFixed(4)}-${result.pyrolysis.biochar_yield.central.toFixed(3)}`}
                 advisory={result.advisory}
                 highCnFlag={result.pyrolysis.high_cn_flag}
                 pyrolysis={result.pyrolysis}
+                detectedVariety={result.detected_crop_variety}
               />
 
               <hr className="divider" />

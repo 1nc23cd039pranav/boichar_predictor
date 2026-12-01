@@ -1,16 +1,16 @@
 # Feature Status Matrix — AgriBiochar Intelligence
 
-**Final Phase Update:** 2026-11-25  
+**Final Phase Update:** 2026-12-01  
 
 | Module / Capability | Prompt Phase | Status | Implementation Location |
 |---|---|---|---|
 | **Codebase Audit & Roadmaps** | Phase 0 | **Completed** | `docs/PROJECT_AUDIT.md`, `docs/IMPLEMENTATION_ROADMAP.md`, `docs/SYSTEM_ARCHITECTURE.md`, `docs/TECHNICAL_DECISIONS.md` |
 | **Responsive UI, Dark/Light Theme & Shell** | Phase 1 | **Completed** | `frontend/src/styles/*`, `Nav.tsx` (grouped dropdown + drawer), `router.tsx` (21 routes), `ThemeContext.tsx` |
 | **Residue Image Classifier** | Phase 2 | **Completed & Benchmarked** | `backend/ml/train_classifier.py`, `services/classification.py`, `/api/classify`, `ClassificationPage.tsx` (Test Acc 92.11%, Macro-F1 0.8725) |
-| **YOLO11 Object Detection** | Phase 3A | **Completed (Baseline)** | `services/detection.py`, `/api/detect`, `DetectionPage.tsx`, `ImageViewer.tsx` SVG boxes (1-epoch mAP@50 0.0281 flagged) |
-| **Semantic Segmentation & Scale** | Phase 3B | **Completed (Synthetic Benchmark)** | `services/segmentation.py`, `/api/segment`, `SegmentationPage.tsx` (Dice 0.8076, IoU 0.6785 on synthetic masks) |
+| **YOLO11 Object Detection** | Phase 3A | **Completed & Benchmarked** | `ml/prepare_detector_clean.py`, `services/detection.py`, `/api/detect`, `DetectionPage.tsx` (12-epoch `straw_residue` mAP@50 `0.5220`, 4-class macro `0.1967`) |
+| **Semantic Segmentation & Scale** | Phase 3B | **Completed & Benchmarked (Real Masks)** | `ml/prepare_residue_masks.py`, `services/segmentation.py`, `/api/segment`, `SegmentationPage.tsx` (`0.9149 Dice / 0.8566 IoU` on 204 held-out residue masks) |
 | **Biomass & Moisture Estimator** | Phase 4 | **Completed** | `routers/biomass.py` (`/api/biomass`), `BiomassPage.tsx` (FAO/IPCC `RPR_TABLE`, fresh/dry/collectable ±20% range, GJ energy) |
-| **Biochar Yield Predictor & Explainability** | Phase 5 | **Completed (Lab Contract Ready)** | `ml/train_biochar_yield.py`, `routers/modeling.py` (`/api/predict-biochar`), `YieldPredictorPage.tsx` |
+| **Biochar Yield Predictor & Explainability** | Phase 5 | **Completed & Benchmarked (1,542 Lab Runs)** | `ml/ingest_lab_zenodo.py`, `ml/train_biochar_yield.py`, `routers/modeling.py`, `YieldPredictorPage.tsx` (XGBoost + TreeSHAP 5-fold CV `R²=0.8608`, crop subset `0.8890`, `DOI: 10.5281/zenodo.13645157`) |
 | **Virtual Pyrolysis Simulator** | Phase 6 | **Completed** | `routers/modeling.py` (`/api/simulate`, `/api/simulations`), `SimulatorPage.tsx` |
 | **Optuna TPE Process Optimizer** | Phase 7 | **Completed** | `routers/modeling.py` (`/api/optimize`), `OptimizerPage.tsx` (TPE trials + 500 °C baseline comparison) |
 | **Biochar Quality & Lab Assay Ledger** | Phase 8 | **Completed** | `/api/quality/estimate`, `/api/quality/lab`, `QualityPage.tsx` (`mathematical_estimate` vs `laboratory_measured`) |

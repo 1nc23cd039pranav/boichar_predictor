@@ -62,6 +62,9 @@ def main() -> None:
         device=args.device,
         workers=args.workers,
         plots=True,
+        project=str(project_path),
+        name=f"{args.name}_test",
+        exist_ok=True,
     )
     box = validation.box
     print(

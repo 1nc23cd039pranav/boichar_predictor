@@ -1,7 +1,13 @@
 /**
- * AdminResearchPage.tsx - Phase 15: Research Evaluation Telemetry & RBAC Admin Console.
+ * AdminResearchPage.tsx - Dedicated /admin Administrator Panel:
+ *   - Accessible directly via /admin URL (never linked on farmer UI/Footer/Login)
+ *   - Strictly single-admin platform authentication
+ *   - Complete Registered Farmers Directory, Account Detail Inspector,
+ *     Create/Edit/Suspend/Activate/Delete Farmers, Password Reset, CSV Export,
+ *     Field Activity & Audit Logs
  */
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
+import toast from 'react-hot-toast';
 import { API_BASE } from '../api/api';
 import { useAuth } from '../context/useAuth';
 import { Container } from '../components/layout/Container';
@@ -9,253 +15,971 @@ import { PageHeader } from '../components/layout/PageHeader';
 import { Card } from '../components/ui/Card';
 import { Badge } from '../components/ui/Badge';
 import { Alert } from '../components/ui/Alert';
+import { Button } from '../components/ui/Button';
+import { FormField } from '../components/ui/FormField';
 import { Skeleton } from '../components/ui/Skeleton';
+import { Tabs, type TabItem } from '../components/ui/Tabs';
 
-interface ClassifierEval {
-  model?: string;
-  version?: string;
-  dataset?: string;
-  classes?: string[];
-  splits?: { train: number; val: number; test: number };
-  test_metrics?: {
-    accuracy: number;
-    macro_precision: number;
-    macro_recall: number;
-    macro_f1: number;
-  };
-  confusion_matrix?: number[][];
+interface ManagedFarmer {
+  id: number;
+  email: string;
+  name: string;
+  role: string;
+  organization?: string | null;
+  region?: string | null;
+  preferred_crop?: string | null;
+  is_active: boolean;
+  created_at: string;
+  fields_count: number;
+  total_area_ha: number;
+  total_biomass_t: number;
+  simulations_count: number;
+  optimizations_count: number;
+  quality_count: number;
 }
 
-interface ResearchMetricsResponse {
-  classifier: ClassifierEval;
-  detector: { status?: string; metrics?: Record<string, number>; note?: string; limitation?: string };
-  segmentation: { status?: string; mode?: string; metrics?: Record<string, number>; note?: string; limitation?: string };
-  spectral?: {
-    status?: string;
-    metrics?: Record<string, number>;
-    interpolation_970nm_benchmark?: Record<string, unknown>;
-    domain_note?: string;
+interface FarmerDetailResponse {
+  farmer: ManagedFarmer;
+  fields: Array<{
+    id: number;
+    name: string;
+    crop_type: string;
+    area_ha: number;
+    latitude: number;
+    longitude: number;
+    soil_type?: string | null;
+    estimated_biomass_t: number;
+    created_at: string;
+  }>;
+  simulations: Array<{
+    id: number;
+    name: string;
+    feedstock_type: string;
+    temperature_c: number;
+    predicted_biochar_kg: number;
+    created_at: string;
+  }>;
+  optimizations_count: number;
+  quality_count: number;
+}
+
+interface FarmersResponse {
+  admin: { id: number; email: string };
+  summary: {
+    total_farmers: number;
+    active_farmers: number;
+    inactive_farmers: number;
+    matching_count: number;
+    regions: string[];
   };
-  biochar_regression: {
-    status?: string;
-    dataset_doi?: string;
-    n_rows?: number;
-    selected_model?: string;
-    metrics?: Record<string, { mae?: number; rmse?: number; r2?: number }>;
-    crop_residue_subset?: { n_rows?: number; mae?: number; rmse?: number; r2?: number };
-    group_kfold_metrics?: Record<string, { mae?: number; rmse?: number; r2?: number }>;
-    shap_global_importance?: Record<string, number>;
-    note?: string;
-  };
+  farmers: ManagedFarmer[];
 }
 
 interface AdminOverviewResponse {
   admin: { id: number; email: string };
   counts: Record<string, number>;
-  users: Array<{ id: number; email: string; name: string; role: string; created_at: string }>;
-  model_versions: Record<string, unknown>;
+  recent_analyses: Array<{
+    id: number;
+    created_at: string;
+    crop: string;
+    area_m2: number;
+    scr: number;
+    biochar_yield_kg: number;
+    mode: string;
+  }>;
+  audit_logs: Array<{
+    id: number;
+    action: string;
+    resource_type: string;
+    detail: string;
+    created_at: string;
+  }>;
 }
 
+type AdminTab = 'farmers' | 'activity' | 'audit';
+
+const ADMIN_TABS: TabItem<AdminTab>[] = [
+  { id: 'farmers', label: 'Registered Farmers' },
+  { id: 'activity', label: 'Field Scans' },
+  { id: 'audit', label: 'Admin Audit Log' },
+];
+
 export const AdminResearchPage: React.FC = () => {
-  const { user, token } = useAuth();
-  const [metrics, setMetrics] = useState<ResearchMetricsResponse | null>(null);
+  const { user, token, adminLogin, logout } = useAuth();
+  const isAdmin = user?.role === 'admin' && Boolean(token);
+
+  // Admin sign-in state
+  const [loginEmail, setLoginEmail] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [loginBusy, setLoginBusy] = useState(false);
+
+  // Admin portal state
+  const [activeTab, setActiveTab] = useState<AdminTab>('farmers');
   const [overview, setOverview] = useState<AdminOverviewResponse | null>(null);
+  const [farmersData, setFarmersData] = useState<FarmersResponse | null>(null);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [loading, setLoading] = useState(true);
+
+  // Search & filter state
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
+  const [regionFilter, setRegionFilter] = useState('');
+
+  // Farmer details inspector drawer/modal state
+  const [inspectDetail, setInspectDetail] = useState<FarmerDetailResponse | null>(null);
+  const [inspectLoading, setInspectLoading] = useState(false);
+
+  // Add/Edit modal state
+  const [modalMode, setModalMode] = useState<'create' | 'edit' | null>(null);
+  const [editingFarmer, setEditingFarmer] = useState<ManagedFarmer | null>(null);
+  const [formName, setFormName] = useState('');
+  const [formEmail, setFormEmail] = useState('');
+  const [formPassword, setFormPassword] = useState('');
+  const [formOrg, setFormOrg] = useState('');
+  const [formRegion, setFormRegion] = useState('');
+  const [formCrop, setFormCrop] = useState('');
+  const [formActive, setFormActive] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+
+  const loadAdminData = useCallback(async () => {
+    if (!isAdmin || !token) {
+      setFarmersData(null);
+      setOverview(null);
+      return;
+    }
+
+    setLoading(true);
+    setError('');
+    try {
+      const qs = new URLSearchParams({ status: statusFilter });
+      if (search.trim()) qs.set('search', search.trim());
+      if (regionFilter.trim()) qs.set('region', regionFilter.trim());
+
+      const [fRes, oRes] = await Promise.all([
+        fetch(`${API_BASE}/api/admin/farmers?${qs.toString()}`, {
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+        fetch(`${API_BASE}/api/admin/overview`, {
+          headers: { Authorization: `Bearer ${token}` },
+        }),
+      ]);
+
+      if (!fRes.ok) {
+        const err = await fRes.json().catch(() => ({ detail: `HTTP ${fRes.status}` }));
+        throw new Error(err.detail || 'Failed to load registered farmers');
+      }
+      setFarmersData((await fRes.json()) as FarmersResponse);
+
+      if (oRes.ok) {
+        setOverview((await oRes.json()) as AdminOverviewResponse);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to reach admin API.');
+    } finally {
+      setLoading(false);
+    }
+  }, [isAdmin, token, statusFilter, search, regionFilter]);
 
   useEffect(() => {
-    let active = true;
-    const load = async () => {
-      try {
-        const res = await fetch(`${API_BASE}/api/research/metrics`);
-        if (!res.ok) {
-          throw new Error(`Telemetry unavailable (${res.status})`);
-        }
-        if (active) {
-          setMetrics((await res.json()) as ResearchMetricsResponse);
-          setError('');
-        }
+    void Promise.resolve().then(() => loadAdminData());
+  }, [loadAdminData]);
 
-        if (user?.role === 'admin' && token) {
-          const adm = await fetch(`${API_BASE}/api/admin/overview`, {
-            headers: { Authorization: `Bearer ${token}` },
-          });
-          if (adm.ok && active) setOverview((await adm.json()) as AdminOverviewResponse);
-        }
-      } catch (err) {
-        if (active) {
-          setError(err instanceof Error ? err.message : 'Unable to reach backend telemetry endpoint.');
-        }
-      } finally {
-        if (active) setLoading(false);
+  const handleAdminSignIn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!loginEmail.trim() || !loginPassword) {
+      toast.error('Enter administrator email and password.');
+      return;
+    }
+    setLoginBusy(true);
+    try {
+      await adminLogin(loginEmail, loginPassword);
+      setLoginPassword('');
+      toast.success('Signed in to Admin Panel.');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Administrator login failed.');
+    } finally {
+      setLoginBusy(false);
+    }
+  };
+
+  const openInspectFarmer = async (farmerId: number) => {
+    if (!token) return;
+    setInspectLoading(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/admin/farmers/${farmerId}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ detail: 'Failed to load farmer details' }));
+        throw new Error(err.detail || 'Failed to load farmer details');
       }
-    };
-    void load();
-    return () => {
-      active = false;
-    };
-  }, [user, token]);
+      setInspectDetail((await res.json()) as FarmerDetailResponse);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not load farmer details.');
+    } finally {
+      setInspectLoading(false);
+    }
+  };
+
+  const openCreateModal = () => {
+    setModalMode('create');
+    setEditingFarmer(null);
+    setFormName('');
+    setFormEmail('');
+    setFormPassword('');
+    setFormOrg('');
+    setFormRegion('');
+    setFormCrop('');
+    setFormActive(true);
+  };
+
+  const openEditModal = (f: ManagedFarmer) => {
+    setInspectDetail(null);
+    setModalMode('edit');
+    setEditingFarmer(f);
+    setFormName(f.name);
+    setFormEmail(f.email);
+    setFormPassword('');
+    setFormOrg(f.organization || '');
+    setFormRegion(f.region || '');
+    setFormCrop(f.preferred_crop || '');
+    setFormActive(f.is_active);
+  };
+
+  const handleSaveFarmer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!token) return;
+    if (!formName.trim() || !formEmail.trim()) {
+      toast.error('Name and email are required.');
+      return;
+    }
+    if (modalMode === 'create' && formPassword.length < 6) {
+      toast.error('Password must be at least 6 characters.');
+      return;
+    }
+    if (modalMode === 'edit' && formPassword.trim() && formPassword.trim().length < 6) {
+      toast.error('New password must be at least 6 characters.');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      if (modalMode === 'create') {
+        const res = await fetch(`${API_BASE}/api/admin/farmers`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            name: formName.trim(),
+            email: formEmail.trim().toLowerCase(),
+            password: formPassword,
+            organization: formOrg.trim() || null,
+            region: formRegion.trim() || null,
+            preferred_crop: formCrop.trim() || null,
+          }),
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({ detail: 'Failed to create farmer' }));
+          throw new Error(err.detail || 'Failed to create farmer');
+        }
+        toast.success('Farmer account created.');
+      } else if (modalMode === 'edit' && editingFarmer) {
+        const res = await fetch(`${API_BASE}/api/admin/farmers/${editingFarmer.id}`, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            name: formName.trim(),
+            email: formEmail.trim().toLowerCase(),
+            organization: formOrg.trim(),
+            region: formRegion.trim(),
+            preferred_crop: formCrop.trim(),
+            is_active: formActive,
+            ...(formPassword.trim() ? { new_password: formPassword.trim() } : {}),
+          }),
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({ detail: 'Failed to update farmer' }));
+          throw new Error(err.detail || 'Failed to update farmer');
+        }
+        toast.success('Farmer account updated.');
+      }
+      setModalMode(null);
+      await loadAdminData();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Save failed.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleToggleStatus = async (f: ManagedFarmer) => {
+    if (!token) return;
+    try {
+      const res = await fetch(`${API_BASE}/api/admin/farmers/${f.id}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ is_active: !f.is_active }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ detail: 'Status update failed' }));
+        throw new Error(err.detail || 'Status update failed');
+      }
+      toast.success(f.is_active ? `Suspended ${f.name}` : `Reactivated ${f.name}`);
+      await loadAdminData();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to update status.');
+    }
+  };
+
+  const handleDeleteFarmer = async (id: number) => {
+    if (!token) return;
+    try {
+      const res = await fetch(`${API_BASE}/api/admin/farmers/${id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ detail: 'Delete failed' }));
+        throw new Error(err.detail || 'Delete failed');
+      }
+      setConfirmDeleteId(null);
+      setInspectDetail(null);
+      toast.success(`Deleted farmer #${id}`);
+      await loadAdminData();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to delete farmer.');
+    }
+  };
+
+  const handleExportCsv = async () => {
+    if (!token) return;
+    try {
+      const res = await fetch(`${API_BASE}/api/admin/farmers/csv`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) throw new Error('CSV export failed');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'registered_farmers.csv';
+      a.click();
+      URL.revokeObjectURL(url);
+      toast.success('Farmers CSV exported.');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to export CSV.');
+    }
+  };
+
+  if (!isAdmin) {
+    return (
+      <div className="auth-page">
+        <div className="auth-card">
+          <div className="auth-card__header">
+            <div className="auth-card__icon" aria-hidden="true">
+              🛡️
+            </div>
+            <h1>Admin Panel Login</h1>
+            <p className="auth-card__subtitle">
+              Restricted single-administrator portal for viewing and managing all registered farmers.
+            </p>
+          </div>
+
+          {user && user.role !== 'admin' && (
+            <Alert variant="warning" title="Farmer session active">
+              Signed in as Farmer <strong>{user.email}</strong>. Enter Administrator credentials below to enter the
+              Admin Panel.
+            </Alert>
+          )}
+
+          <form className="auth-form" onSubmit={handleAdminSignIn}>
+            <FormField id="admin-email" label="Administrator email">
+              <input
+                className="field__input"
+                id="admin-email"
+                type="email"
+                autoComplete="email"
+                value={loginEmail}
+                onChange={(e) => setLoginEmail(e.target.value)}
+                placeholder="admin@agribiochar.local"
+                required
+              />
+            </FormField>
+
+            <FormField id="admin-password" label="Password">
+              <input
+                className="field__input"
+                id="admin-password"
+                type="password"
+                autoComplete="current-password"
+                value={loginPassword}
+                onChange={(e) => setLoginPassword(e.target.value)}
+                placeholder="••••••••"
+                required
+              />
+            </FormField>
+
+            <Button type="submit" fullWidth loading={loginBusy}>
+              {loginBusy ? 'Verifying administrator…' : 'Sign in to Admin Panel'}
+            </Button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  const summary = farmersData?.summary;
 
   return (
     <div className="page-content">
       <Container>
         <PageHeader
-          eyebrow="Telemetry & Governance / Phase 15"
-          title="Research Evaluation & Admin Console"
-          description="Live held-out model benchmark artifacts, dataset status flags, and RBAC-protected platform telemetry."
+          eyebrow="Single-Admin Governance"
+          title="Farmer Directory & Account Management"
+          description="Inspect registered farmers, update regional and profile details, manage account access, and audit platform activity."
         />
 
-        {loading ? (
-          <Skeleton height={300} label="Loading evaluation metrics" />
-        ) : (
-          <div className="stack stack--6">
-            {error && (
-              <Alert variant="warning" role="status" title="Backend telemetry offline:">
-                {error}. Static benchmark summaries remain available on the Accuracy page.
-              </Alert>
-            )}
-            {metrics && (
-              <>
-                <div className="metrics-grid">
-                  <div className="metric-card">
-                    <span className="metric-card__label">EfficientNet-B0 Classifier</span>
-                    <strong className="metric-card__value">
-                      {metrics.classifier.test_metrics ? `${(metrics.classifier.test_metrics.accuracy * 100).toFixed(1)}%` : 'N/A'}
-                    </strong>
-                    <span className="metric-card__note">
-                      Macro-F1: {metrics.classifier.test_metrics?.macro_f1 ?? '—'} (n={metrics.classifier.splits?.test ?? 0} test patches)
-                    </span>
-                  </div>
+        <div className="stack stack--6">
+          <div className="split-row">
+            <Tabs items={ADMIN_TABS} activeId={activeTab} onChange={setActiveTab} ariaLabel="Admin sections" />
+            <div className="cluster">
+              <Button type="button" variant="outline" size="sm" onClick={() => void loadAdminData()} disabled={loading}>
+                Refresh
+              </Button>
+              <Button type="button" variant="outline" size="sm" onClick={() => void handleExportCsv()}>
+                Export Farmers CSV
+              </Button>
+              <Button type="button" variant="primary" size="sm" onClick={openCreateModal}>
+                + Add Farmer
+              </Button>
+              <Button type="button" variant="ghost" size="sm" onClick={logout}>
+                Sign Out
+              </Button>
+            </div>
+          </div>
 
-                  <div className="metric-card">
-                    <span className="metric-card__label">YOLO11n Object Detector</span>
-                    <strong className="metric-card__value">
-                      {metrics.detector.metrics?.mAP50 != null ? `${(metrics.detector.metrics.mAP50 * 100).toFixed(1)}% mAP50` : 'N/A'}
-                    </strong>
-                    <span className="metric-card__note">
-                      Prec {metrics.detector.metrics?.precision ?? '—'} · Recall {metrics.detector.metrics?.recall ?? '—'}
-                    </span>
-                  </div>
+          {error && (
+            <Alert variant="warning" role="alert" title="Admin API Warning:">
+              {error}
+            </Alert>
+          )}
 
-                  <div className="metric-card">
-                    <span className="metric-card__label">ResNet-50 U-Net Segmentation</span>
-                    <strong className="metric-card__value">
-                      {metrics.segmentation.metrics?.dice != null ? `Dice ${metrics.segmentation.metrics.dice}` : 'N/A'}
-                    </strong>
-                    <span className="metric-card__note">
-                      IoU {metrics.segmentation.metrics?.iou ?? '—'} ({metrics.segmentation.status})
-                    </span>
-                  </div>
-
-                  <div className="metric-card">
-                    <span className="metric-card__label">Spectral GAN (Agro-HSR)</span>
-                    <strong className="metric-card__value">
-                      {metrics.spectral?.metrics?.overall_rmse_31bands != null
-                        ? `RMSE ${metrics.spectral.metrics.overall_rmse_31bands}`
-                        : 'N/A'}
-                    </strong>
-                    <span className="metric-card__note">
-                      Target ≤ 0.038 · Sweet-potato canopy domain
-                    </span>
-                  </div>
-
-                  <div className="metric-card">
-                    <span className="metric-card__label">Lab Biochar XGBoost CV</span>
-                    <strong className="metric-card__value">
-                      {metrics.biochar_regression.metrics?.xgboost?.r2 != null
-                        ? `R² ${metrics.biochar_regression.metrics.xgboost.r2}`
-                        : metrics.biochar_regression.status ?? 'unknown'}
-                    </strong>
-                    <span className="metric-card__note">
-                      {metrics.biochar_regression.n_rows
-                        ? `n=${metrics.biochar_regression.n_rows} (Crop R² ${metrics.biochar_regression.crop_residue_subset?.r2 ?? '—'})`
-                        : metrics.biochar_regression.note ?? 'Literature baseline active'}
-                    </span>
-                  </div>
+          {loading && !farmersData ? (
+            <Skeleton height={320} label="Loading registered farmers" />
+          ) : activeTab === 'farmers' ? (
+            <div className="stack stack--6">
+              <div className="metrics-grid">
+                <div className="metric-card">
+                  <span className="metric-card__label">Registered Farmers</span>
+                  <strong className="metric-card__value">{summary?.total_farmers ?? 0}</strong>
+                  <span className="metric-card__note">Managed by single admin</span>
                 </div>
+                <div className="metric-card">
+                  <span className="metric-card__label">Active Accounts</span>
+                  <strong className="metric-card__value">{summary?.active_farmers ?? 0}</strong>
+                  <span className="metric-card__note">Authorized to sign in</span>
+                </div>
+                <div className="metric-card">
+                  <span className="metric-card__label">Suspended Accounts</span>
+                  <strong className="metric-card__value">{summary?.inactive_farmers ?? 0}</strong>
+                  <span className="metric-card__note">Sign-in disabled</span>
+                </div>
+                <div className="metric-card">
+                  <span className="metric-card__label">Covered Regions</span>
+                  <strong className="metric-card__value">{summary?.regions.length ?? 0}</strong>
+                  <span className="metric-card__note">
+                    {overview?.counts.fields ?? 0} registered fields · {overview?.counts.analyses ?? 0} scans
+                  </span>
+                </div>
+              </div>
 
-                {metrics.classifier.confusion_matrix && metrics.classifier.classes && (
-                  <Card className="stack stack--3">
-                    <div className="split-row">
-                      <h2 className="card__title">Classifier Held-Out Test Confusion Matrix</h2>
-                      <Badge variant="success">{metrics.classifier.version}</Badge>
-                    </div>
-                    <p className="text-xs text-muted">{metrics.classifier.dataset}</p>
-                    <div className="table-wrap">
-                      <table className="data-table cm-table">
-                        <thead>
-                          <tr>
-                            <th>True \ Pred</th>
-                            {metrics.classifier.classes.map((cls) => (
-                              <th key={cls}>{cls}</th>
-                            ))}
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {metrics.classifier.confusion_matrix.map((row, rIdx) => (
-                            <tr key={rIdx}>
-                              <th>{metrics.classifier.classes?.[rIdx] ?? rIdx}</th>
-                              {row.map((val, cIdx) => (
-                                <td key={cIdx} className={rIdx === cIdx && val > 0 ? 'scenario-best' : undefined}>
-                                  {val}
-                                </td>
-                              ))}
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </Card>
-                )}
-              </>
-            )}
-
-            {user?.role === 'admin' && overview ? (
               <Card className="stack stack--4">
-                <div className="split-row">
-                  <h2 className="card__title">RBAC Administrator Database Telemetry</h2>
-                  <Badge variant="success">Admin: {overview.admin.email}</Badge>
+                <div className="form-row">
+                  <FormField id="farmer-search" label="Search registered farmers">
+                    <input
+                      id="farmer-search"
+                      type="search"
+                      className="field__input"
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      placeholder="Name, email, region, crop, or farm…"
+                    />
+                  </FormField>
+
+                  <FormField id="farmer-status" label="Account status">
+                    <select
+                      id="farmer-status"
+                      className="field__input"
+                      value={statusFilter}
+                      onChange={(e) => setStatusFilter(e.target.value as 'all' | 'active' | 'inactive')}
+                    >
+                      <option value="all">All statuses</option>
+                      <option value="active">Active only</option>
+                      <option value="inactive">Suspended only</option>
+                    </select>
+                  </FormField>
+
+                  <FormField id="farmer-region" label="Filter by region">
+                    <select
+                      id="farmer-region"
+                      className="field__input"
+                      value={regionFilter}
+                      onChange={(e) => setRegionFilter(e.target.value)}
+                    >
+                      <option value="">All regions</option>
+                      {(summary?.regions ?? []).map((r) => (
+                        <option key={r} value={r}>
+                          {r}
+                        </option>
+                      ))}
+                    </select>
+                  </FormField>
                 </div>
 
-                <div className="metrics-grid">
-                  {Object.entries(overview.counts).map(([key, val]) => (
-                    <div key={key} className="metric-card">
-                      <span className="metric-card__label" style={{ textTransform: 'capitalize' }}>{key}</span>
-                      <strong className="metric-card__value">{val}</strong>
-                    </div>
-                  ))}
-                </div>
-
+                {farmersData && farmersData.farmers.length === 0 ? (
+                  <Alert variant="info" title="No registered farmers found">
+                    No farmer records match your current search or filter criteria.
+                  </Alert>
+                ) : (
+                  <div className="table-wrap">
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th>ID</th>
+                          <th>Farmer</th>
+                          <th>Email</th>
+                          <th>Region &amp; Farm</th>
+                          <th>Fields &amp; Runs</th>
+                          <th>Status</th>
+                          <th>Registered</th>
+                          <th>Manage</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(farmersData?.farmers ?? []).map((f) => (
+                          <tr key={f.id}>
+                            <td>#{f.id}</td>
+                            <td>
+                              <strong>{f.name}</strong>
+                              {f.preferred_crop && (
+                                <div className="text-xs text-muted">Crop: {f.preferred_crop}</div>
+                              )}
+                            </td>
+                            <td>{f.email}</td>
+                            <td>
+                              <div>{f.region || 'Unassigned'}</div>
+                              {f.organization && (
+                                <div className="text-xs text-muted">{f.organization}</div>
+                              )}
+                            </td>
+                            <td>
+                              <div className="text-xs">
+                                {f.fields_count} fields ({f.total_area_ha.toFixed(1)} ha)
+                              </div>
+                              <div className="text-xs text-muted">
+                                {f.simulations_count} sims · {f.optimizations_count} opts
+                              </div>
+                            </td>
+                            <td>
+                              <Badge variant={f.is_active ? 'success' : 'warning'}>
+                                {f.is_active ? 'Active' : 'Suspended'}
+                              </Badge>
+                            </td>
+                            <td>{new Date(f.created_at).toLocaleDateString()}</td>
+                            <td>
+                              <div className="cluster">
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => void openInspectFarmer(f.id)}
+                                  disabled={inspectLoading}
+                                >
+                                  Details
+                                </Button>
+                                <Button type="button" variant="outline" size="sm" onClick={() => openEditModal(f)}>
+                                  Edit
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => void handleToggleStatus(f)}
+                                >
+                                  {f.is_active ? 'Suspend' : 'Activate'}
+                                </Button>
+                                {confirmDeleteId === f.id ? (
+                                  <>
+                                    <Button
+                                      type="button"
+                                      variant="danger"
+                                      size="sm"
+                                      onClick={() => void handleDeleteFarmer(f.id)}
+                                    >
+                                      Confirm
+                                    </Button>
+                                    <Button
+                                      type="button"
+                                      variant="ghost"
+                                      size="sm"
+                                      onClick={() => setConfirmDeleteId(null)}
+                                    >
+                                      Cancel
+                                    </Button>
+                                  </>
+                                ) : (
+                                  <Button
+                                    type="button"
+                                    variant="danger"
+                                    size="sm"
+                                    onClick={() => setConfirmDeleteId(f.id)}
+                                  >
+                                    Delete
+                                  </Button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </Card>
+            </div>
+          ) : activeTab === 'activity' ? (
+            <Card className="stack stack--4">
+              <div className="split-row">
+                <h2 className="card__title">Recent Platform Field Analyses</h2>
+                <Badge variant="outline">{overview?.counts.analyses ?? 0} total scans</Badge>
+              </div>
+              {overview && overview.recent_analyses.length > 0 ? (
                 <div className="table-wrap">
                   <table className="data-table">
                     <thead>
                       <tr>
                         <th>ID</th>
-                        <th>Name</th>
-                        <th>Email</th>
-                        <th>Role</th>
-                        <th>Joined</th>
+                        <th>Date</th>
+                        <th>Detected Crop</th>
+                        <th>Area (m²)</th>
+                        <th>SCR</th>
+                        <th>Biochar Yield (kg)</th>
+                        <th>Mode</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {overview.users.map((u) => (
-                        <tr key={u.id}>
-                          <td>#{u.id}</td>
-                          <td>{u.name}</td>
-                          <td>{u.email}</td>
-                          <td><Badge variant={u.role === 'admin' ? 'warning' : 'secondary'}>{u.role}</Badge></td>
-                          <td>{new Date(u.created_at).toLocaleDateString()}</td>
+                      {overview.recent_analyses.map((a) => (
+                        <tr key={a.id}>
+                          <td>#{a.id}</td>
+                          <td>{new Date(a.created_at).toLocaleString()}</td>
+                          <td style={{ textTransform: 'capitalize' }}>{a.crop.replaceAll('_', ' ')}</td>
+                          <td>{Number(a.area_m2).toFixed(2)}</td>
+                          <td>{(Number(a.scr) * 100).toFixed(1)}%</td>
+                          <td>{Number(a.biochar_yield_kg).toFixed(2)}</td>
+                          <td>
+                            <Badge variant={a.mode === 'full' ? 'success' : 'secondary'}>{a.mode}</Badge>
+                          </td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
-              </Card>
-            ) : (
-              <Alert variant="info" title="RBAC Admin Telemetry">
-                Sign in with an account having role <code>admin</code> to inspect user management tables and database record counts.
-              </Alert>
-            )}
+              ) : (
+                <Alert variant="info" title="No field analyses recorded yet">
+                  Field analysis scans uploaded by farmers will appear here.
+                </Alert>
+              )}
+            </Card>
+          ) : (
+            <Card className="stack stack--4">
+              <div className="split-row">
+                <h2 className="card__title">Administrator Security &amp; Audit Trail</h2>
+                <Badge variant="success">Single Admin Enforced</Badge>
+              </div>
+              {overview && overview.audit_logs.length > 0 ? (
+                <div className="table-wrap">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Timestamp</th>
+                        <th>Action</th>
+                        <th>Detail</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {overview.audit_logs.map((a) => (
+                        <tr key={a.id}>
+                          <td>{new Date(a.created_at).toLocaleString()}</td>
+                          <td>
+                            <Badge variant="outline">{a.action}</Badge>
+                          </td>
+                          <td>{a.detail}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <Alert variant="info" title="No audit logs yet">
+                  Administrative actions on farmer accounts are logged here automatically.
+                </Alert>
+              )}
+            </Card>
+          )}
+        </div>
+
+        {/* Farmer Detail Inspector Modal */}
+        {inspectDetail && (
+          <div
+            className="camera-modal-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="inspect-farmer-title"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setInspectDetail(null);
+            }}
+          >
+            <div className="camera-modal">
+              <div className="camera-modal__header">
+                <div>
+                  <h2 id="inspect-farmer-title" className="camera-modal__title">
+                    Farmer Account #{inspectDetail.farmer.id} — {inspectDetail.farmer.name}
+                  </h2>
+                  <p className="camera-modal__subtitle">
+                    {inspectDetail.farmer.email} · {inspectDetail.farmer.region || 'No region set'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="camera-modal__close"
+                  onClick={() => setInspectDetail(null)}
+                  aria-label="Close farmer details"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div className="stack stack--4" style={{ padding: 'var(--sp-5)', overflowY: 'auto' }}>
+                <div className="metrics-grid">
+                  <div className="metric-card">
+                    <span className="metric-card__label">Status</span>
+                    <strong className="metric-card__value">
+                      {inspectDetail.farmer.is_active ? 'Active' : 'Suspended'}
+                    </strong>
+                  </div>
+                  <div className="metric-card">
+                    <span className="metric-card__label">Region</span>
+                    <strong className="metric-card__value" style={{ fontSize: 'var(--text-base)' }}>
+                      {inspectDetail.farmer.region || '—'}
+                    </strong>
+                  </div>
+                  <div className="metric-card">
+                    <span className="metric-card__label">Registered Fields</span>
+                    <strong className="metric-card__value">{inspectDetail.fields.length}</strong>
+                  </div>
+                  <div className="metric-card">
+                    <span className="metric-card__label">Simulations</span>
+                    <strong className="metric-card__value">{inspectDetail.simulations.length}</strong>
+                  </div>
+                </div>
+
+                <div className="text-sm">
+                  <strong>Farm / Co-op:</strong> {inspectDetail.farmer.organization || 'Not specified'} ·{' '}
+                  <strong>Preferred Crop:</strong> {inspectDetail.farmer.preferred_crop || 'Not specified'} ·{' '}
+                  <strong>Joined:</strong> {new Date(inspectDetail.farmer.created_at).toLocaleString()}
+                </div>
+
+                {inspectDetail.fields.length > 0 && (
+                  <div className="table-wrap">
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th>Field Name</th>
+                          <th>Crop</th>
+                          <th>Area (ha)</th>
+                          <th>Coordinates</th>
+                          <th>Biomass (t)</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {inspectDetail.fields.map((fld) => (
+                          <tr key={fld.id}>
+                            <td>{fld.name}</td>
+                            <td>{fld.crop_type}</td>
+                            <td>{fld.area_ha.toFixed(2)}</td>
+                            <td>
+                              {fld.latitude.toFixed(3)}, {fld.longitude.toFixed(3)}
+                            </td>
+                            <td>{fld.estimated_biomass_t.toFixed(2)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                <div className="camera-modal__footer" style={{ paddingInline: 0, paddingBottom: 0 }}>
+                  <Button type="button" variant="outline" onClick={() => openEditModal(inspectDetail.farmer)}>
+                    Edit Farmer
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={() => void handleToggleStatus(inspectDetail.farmer)}
+                  >
+                    {inspectDetail.farmer.is_active ? 'Suspend Account' : 'Reactivate Account'}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="danger"
+                    onClick={() => void handleDeleteFarmer(inspectDetail.farmer.id)}
+                  >
+                    Delete Account
+                  </Button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Create / Edit Farmer Modal */}
+        {modalMode && (
+          <div
+            className="camera-modal-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="farmer-modal-title"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setModalMode(null);
+            }}
+          >
+            <div className="camera-modal">
+              <div className="camera-modal__header">
+                <div>
+                  <h2 id="farmer-modal-title" className="camera-modal__title">
+                    {modalMode === 'create' ? 'Register New Farmer' : `Edit Farmer #${editingFarmer?.id}`}
+                  </h2>
+                  <p className="camera-modal__subtitle">
+                    {modalMode === 'create'
+                      ? 'Creates a farmer account managed from the Admin Panel.'
+                      : 'Update farmer profile details, region, status, or reset password.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="camera-modal__close"
+                  onClick={() => setModalMode(null)}
+                  aria-label="Close modal"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <form onSubmit={handleSaveFarmer} className="stack stack--4" style={{ padding: 'var(--sp-5)' }}>
+                <FormField id="modal-name" label="Full name">
+                  <input
+                    id="modal-name"
+                    type="text"
+                    className="field__input"
+                    value={formName}
+                    onChange={(e) => setFormName(e.target.value)}
+                    required
+                  />
+                </FormField>
+
+                <FormField id="modal-email" label="Email address">
+                  <input
+                    id="modal-email"
+                    type="email"
+                    className="field__input"
+                    value={formEmail}
+                    onChange={(e) => setFormEmail(e.target.value)}
+                    required
+                  />
+                </FormField>
+
+                <div className="form-row">
+                  <FormField id="modal-region" label="Region / State">
+                    <input
+                      id="modal-region"
+                      type="text"
+                      className="field__input"
+                      value={formRegion}
+                      onChange={(e) => setFormRegion(e.target.value)}
+                      placeholder="e.g. Karnataka"
+                    />
+                  </FormField>
+
+                  <FormField id="modal-org" label="Farm / Co-op Name">
+                    <input
+                      id="modal-org"
+                      type="text"
+                      className="field__input"
+                      value={formOrg}
+                      onChange={(e) => setFormOrg(e.target.value)}
+                      placeholder="e.g. Mandya Growers"
+                    />
+                  </FormField>
+                </div>
+
+                <div className="form-row">
+                  <FormField id="modal-crop" label="Primary Crop">
+                    <input
+                      id="modal-crop"
+                      type="text"
+                      className="field__input"
+                      value={formCrop}
+                      onChange={(e) => setFormCrop(e.target.value)}
+                      placeholder="e.g. Paddy Straw, Wheat"
+                    />
+                  </FormField>
+
+                  <FormField
+                    id="modal-pass"
+                    label={modalMode === 'create' ? 'Initial Password' : 'Reset Password (optional)'}
+                  >
+                    <input
+                      id="modal-pass"
+                      type="password"
+                      className="field__input"
+                      value={formPassword}
+                      onChange={(e) => setFormPassword(e.target.value)}
+                      placeholder="Min 6 characters"
+                      required={modalMode === 'create'}
+                    />
+                  </FormField>
+                </div>
+
+                {modalMode === 'edit' && (
+                  <label className="toggle-label">
+                    <input
+                      type="checkbox"
+                      checked={formActive}
+                      onChange={(e) => setFormActive(e.target.checked)}
+                    />
+                    <span>Account active (allow farmer sign-in)</span>
+                  </label>
+                )}
+
+                <div className="camera-modal__footer" style={{ paddingInline: 0, paddingBottom: 0 }}>
+                  <Button type="button" variant="ghost" onClick={() => setModalMode(null)}>
+                    Cancel
+                  </Button>
+                  <Button type="submit" variant="primary" loading={saving}>
+                    {saving ? 'Saving…' : modalMode === 'create' ? 'Create Farmer' : 'Save Changes'}
+                  </Button>
+                </div>
+              </form>
+            </div>
           </div>
         )}
       </Container>

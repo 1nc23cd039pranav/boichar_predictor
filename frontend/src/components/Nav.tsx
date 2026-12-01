@@ -1,9 +1,12 @@
 /**
- * Nav.tsx - Accessible sticky navbar + responsive mobile drawer (without Modules dropdown).
+ * Nav.tsx - Role-aware navbar + mobile drawer:
+ *   - Farmers / Visitors see field analysis & agronomic modules.
+ *   - On /admin or during an active Admin session, Farmer pages (Analyze, Classify,
+ *     Biomass, Carbon, Assistant) are hidden and replaced by a dedicated Admin header.
  */
 import React, { useState } from 'react';
-import { Link, NavLink, useNavigate } from 'react-router-dom';
-import { Menu, Moon, Sun, LogOut, User as UserIcon } from 'lucide-react';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { Menu, Moon, Sun, LogOut, ShieldCheck, User as UserIcon } from 'lucide-react';
 import { useAuth } from '../context/useAuth';
 import { useTheme } from '../context/useTheme';
 import { Drawer } from './ui/Drawer';
@@ -18,7 +21,6 @@ const PRIMARY_LINKS: NavItem[] = [
   { to: '/analyze', label: 'Analyze' },
   { to: '/classification', label: 'Classify' },
   { to: '/biomass', label: 'Biomass' },
-  { to: '/economics', label: 'Economics' },
   { to: '/carbon', label: 'Carbon' },
   { to: '/assistant', label: 'Assistant' },
 ];
@@ -27,13 +29,65 @@ export const Nav: React.FC = () => {
   const { user, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
+  const location = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
 
+  const isAdminRoute = location.pathname.startsWith('/admin');
+  const isAdminUser = user?.role === 'admin';
+  const showAdminShell = isAdminRoute || isAdminUser;
+
   const handleLogout = () => {
+    const wasAdmin = user?.role === 'admin' || isAdminRoute;
     logout();
     setMenuOpen(false);
-    navigate('/');
+    navigate(wasAdmin ? '/admin' : '/');
   };
+
+  if (showAdminShell) {
+    return (
+      <header>
+        <a href="#main-content" className="skip-link">
+          Skip to main content
+        </a>
+        <nav className="navbar" aria-label="Administrator navigation">
+          <div className="container navbar__inner">
+            <Link to="/admin" className="navbar__brand" aria-label="AgriBiochar Admin Console">
+              <span className="navbar__mark" aria-hidden="true">
+                <ShieldCheck size={18} />
+              </span>
+              <span>
+                AgriBiochar<span className="navbar__brand-muted"> Admin Portal</span>
+              </span>
+            </Link>
+
+            <div className="navbar__actions">
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={toggleTheme}
+                aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}
+                title={`Switch to ${theme === 'light' ? 'dark' : 'light'} mode`}
+              >
+                {theme === 'light' ? <Moon size={18} aria-hidden="true" /> : <Sun size={18} aria-hidden="true" />}
+              </button>
+
+              {isAdminUser ? (
+                <div className="navbar__user-pill" title={`Single Platform Admin (${user.email})`}>
+                  <ShieldCheck size={14} aria-hidden="true" />
+                  <span className="navbar__user-name">Admin</span>
+                  <Button type="button" variant="ghost" size="sm" onClick={handleLogout} aria-label="Sign out admin">
+                    <LogOut size={15} aria-hidden="true" />
+                  </Button>
+                </div>
+              ) : (
+                <span className="text-xs text-muted">Restricted Administrator Access</span>
+              )}
+            </div>
+          </div>
+        </nav>
+      </header>
+    );
+  }
 
   return (
     <header>
@@ -141,7 +195,6 @@ export const Nav: React.FC = () => {
           ))}
         </div>
 
-        <hr className="divider" />
         <div className="drawer-section-label">Workspace &amp; Docs</div>
         <div className="drawer-panel__nav">
           {user ? (
@@ -150,7 +203,7 @@ export const Nav: React.FC = () => {
                 Dashboard
               </NavLink>
               <NavLink to="/history" className="drawer-link" onClick={() => setMenuOpen(false)}>
-                Analysis History
+                History
               </NavLink>
               <NavLink to="/settings" className="drawer-link" onClick={() => setMenuOpen(false)}>
                 Settings
@@ -159,24 +212,21 @@ export const Nav: React.FC = () => {
                 Profile (#{user.id} · {user.name})
               </NavLink>
               <button type="button" className="drawer-link drawer-link--danger" onClick={handleLogout}>
-                Sign out
+                Sign Out
               </button>
             </>
           ) : (
             <>
               <NavLink to="/login" className="drawer-link" onClick={() => setMenuOpen(false)}>
-                Sign in
+                Sign In
               </NavLink>
               <NavLink to="/register" className="drawer-link" onClick={() => setMenuOpen(false)}>
-                Create account
+                Create Farmer Account
               </NavLink>
             </>
           )}
           <NavLink to="/method" className="drawer-link" onClick={() => setMenuOpen(false)}>
             Methodology
-          </NavLink>
-          <NavLink to="/accuracy" className="drawer-link" onClick={() => setMenuOpen(false)}>
-            Accuracy &amp; Limits
           </NavLink>
         </div>
       </Drawer>

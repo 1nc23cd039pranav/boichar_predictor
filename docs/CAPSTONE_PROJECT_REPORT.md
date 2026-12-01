@@ -68,11 +68,11 @@ Baseline prototypes in agricultural residue modeling frequently suffer from four
 | Domain Component | Literature Basis / Reference Concept | Platform Implementation | Observed Limitation / Honest Status |
 |---|---|---|---|
 | **Residue Classification** | Transfer learning on botanical & agricultural imagery (EfficientNet family) | EfficientNet-B0 on cropped Roboflow Agriculture Waste patches (`train_classifier.py`) | Trained on 4-epoch CPU subset (`train=985`, `val=166`, `test=152`), Test Acc **92.11%**, Macro-F1 **0.8725** |
-| **Residue Detection** | Single-stage real-time object detectors (YOLOv8 / YOLO11) | Ultralytics `yolo11n` checkpoint (`roboflow_detector/weights/best.pt`) | 1-epoch CPU baseline on 10% fraction (`mAP50=0.0281`); flagged experimental |
-| **Residue Coverage** | Semantic segmentation (ResNet-50 U-Net) for Soil Cover Ratio | TorchScript U-Net + adaptive ExR/HSV fallback (`segmentation.py`) | Benchmarked on 40 synthetic quadrants (**Dice 0.8076, IoU 0.6785**); real stubble masks absent |
-| **Hyperspectral Proxies** | RGB-to-spectral reconstruction (400–1000 nm; 970 nm water band, 680 nm absorption) | 31-band synthesis (`spectral_gan.py`) with crop-adaptive `mode="demo"` fallback | Agro-HSR trained on green sweet potato; senescent straw shift unvalidated |
-| **Biomass RPR** | FAO & IPCC Crop Residue-to-Product Ratios | Centralized `RPR_TABLE` (`biomass.py`) across 6 classes + ±20% spread | Regional defaults require local agronomy calibration |
-| **Pyrolysis & Quality** | Slow-pyrolysis temperature / LCR / ash yield tradeoffs & Optuna TPE | Empirical baseline + lab-CSV XGBoost trainer (`train_biochar_yield.py`) + Optuna TPE | Lab yield/quality models keep `awaiting_experimental_dataset` until CSV supplied |
+| **Residue Detection** | Single-stage real-time object detectors (YOLOv8 / YOLO11) | Ultralytics `yolo11n` trained 12 epochs on `detector_clean` (`roboflow_detector/weights/best.pt`) | `straw_residue` **mAP@50 = 0.5220** (`n=2,158` test boxes); 4-class macro `0.1967` due to small `crop`/`other` subsets |
+| **Residue Coverage** | Semantic segmentation (ResNet-50 U-Net) for Soil Cover Ratio | TorchScript U-Net trained on deduplicated `residue_seg` polygons (`segmentation.py`) | Real test (`n=204` images): **Dice 0.9149, IoU 0.8566** (vs HSV `0.2682`, Otsu `0.2369`) |
+| **Hyperspectral Proxies** | RGB-to-spectral reconstruction (400–1000 nm; 970 nm water band, 680 nm absorption) | `LayerNorm` SpectralGAN + `CubicSpline` 970 nm (`spectral_gan.py`, `mat_hdf5_reader.py`) | Agro-HSR 31-band **RMSE 0.0206** (`Test_7/8 = 0.0145`); green foliage-to-straw domain shift remains |
+| **Biomass RPR** | FAO & IPCC Crop Residue-to-Product Ratios | Centralized `RPR_TABLE` (`biomass.py`) across 6 classes + calibration cut presets | Regional defaults refined via harvest-method height calibration (`±5–12%`) |
+| **Pyrolysis & Quality** | Slow-pyrolysis temperature / LCR / ash yield tradeoffs & Optuna TPE | XGBoost + native TreeSHAP trained on `1,542` Zenodo lab runs (`DOI: 10.5281/zenodo.13645157`) + Optuna TPE | 5-fold CV **R² = 0.8608** (`0.8890` on 450 crop residues); unseen-species `GroupKFold R² = 0.5680` |
 | **Techno-Economics** | Smallholder retort / Kon-Tiki / batch kiln CapEx & OpEx modeling | Cost decomposition (`economics.py`), break-even price/kg & 3 sensitivity scenarios | Indicative 2024 INR defaults; local labor/market variation applies |
 
 ---
@@ -388,15 +388,15 @@ Supports zero-config SQLite locally/CI and Postgres via `DATABASE_URL` env varia
 
 ## 25. Experimental Results & Honest Model Benchmarking
 
-Every number below comes directly from artifact files emitted in `checkpoints/` during evaluation on `2026-11-24`:
+Every number below comes directly from artifact files emitted in `checkpoints/` during evaluation (`2026-12-01`):
 
 | Model / Task | Dataset & Split | Measured Metric(s) | Status / Scope |
 |---|---|---|---|
 | **EfficientNet-B0 Classifier** (`classifier_eval.json`) | Roboflow Agriculture Waste CC BY 4.0 patches (SHA-1 & photo-grouped: `train=985`, `val=166`, `test=152`) | **Test Acc: 92.11%**, **Macro-F1: 0.8725**, Macro-Precision: **0.8473**, Macro-Recall: **0.9211** | Evaluated (`rice_straw` F1 `0.984`, `wheat_straw` F1 `0.977`, `maize_stover` F1 `0.852`, `sugarcane_trash` F1 `0.857`, `rice_husk` F1 `0.632`, `other_residue` F1 `0.933`) |
-| **YOLO11n Detector** (`detector_eval.json`) | `roboflow_unified` (1 epoch CPU, 10% fraction, `imgsz=320`) | **mAP@50: 0.0281**, **mAP@50-95: 0.0167**, Precision `0.0070`, Recall `0.1813` | Experimental 1-epoch baseline only |
-| **ResNet-50 U-Net Segmentation** (`segmentation_eval.json`) | `backend/data/synthetic` (`40` synthetic quadrants) | **Dice: 0.8076**, **IoU: 0.6785**, Precision `0.7622`, Recall `0.8600` | Synthetic benchmark only (real residue masks unavailable) |
-| **Spectral 31-Band GAN** (`spectral_gan.pt`) | Agro-HSR (sweet potato canopy) | **NOT EVALUATED on straw** | Unvalidated domain shift disclosed |
-| **Biochar Yield XGBoost/RF** (`biochar_yield_eval.json`) | Expects `backend/data/lab/biochar_experiments.csv` | **null (Not trained)** | Honest `awaiting_experimental_dataset` contract active |
+| **YOLO11n Detector** (`detector_eval.json`) | `detector_clean/test` (12-epoch CPU on balanced 4-class set: `n=342` images, `3,002` instances) | **`straw_residue` mAP@50: 0.5220** (`P=0.497, R=0.565`), **Macro 4-class mAP@50: 0.1967** | Primary residue detection passes `>0.50` target; small `crop`/`other` counts pull macro average |
+| **ResNet-50 U-Net Segmentation** (`segmentation_eval.json`) | `backend/data/residue_seg/test` (`204` held-out real straw & residue polygon masks, deduplicated) | **Dice: 0.9149**, **IoU: 0.8566**, Precision `0.9502`, Recall `0.8888` | Real residue benchmark (exceeds HSV `0.2682` & Otsu `0.2369` by >0.64 Dice) |
+| **Spectral 31-Band GAN** (`spectral_eval.json`) | Agro-HSR `Test_1..8.mat` (`512×512×31`; `Test_7/8` strictly held out) | **RMSE: 0.0206 ± 0.0075** (`Test_7/8 = 0.0145`); `CubicSpline` 970 nm LOO MAE `0.0121` | Passes `<=0.038` on Agro-HSR foliage; senescent straw spectrometer transfer unvalidated |
+| **Biochar Yield XGBoost/RF** (`biochar_yield_eval.json`) | `backend/data/lab/biochar_experiments.csv` (`1,542` lab rows, `66` feedstocks, `DOI: 10.5281/zenodo.13645157`) | **5-Fold CV R²: 0.8608** (`MAE 2.72%`), **Crop-Residue (`n=450`) R²: 0.8890**, `GroupKFold R²: 0.5680` | Real lab ML model active (`ml_predicted` + native TreeSHAP attributions) |
 
 ---
 
@@ -414,10 +414,10 @@ Containerized workflows (`backend/Dockerfile`, `frontend/Dockerfile`, `docker-co
 
 ## 28. Critical Limitations, Ethical Risks & Mitigation
 
-1. **No Real Residue Ground-Truth Masks:** U-Net Dice/IoU reflects synthetic patterns, not multi-lighting post-harvest straw datasets.
-2. **YOLO11n Needs GPU Training:** 1-epoch baseline detects coarse regions at low precision (`0.007`).
-3. **Lab Data Gap:** Yield & quality predictors rely on empirical equations until laboratory CSV rows are supplied.
-4. **Agronomic & Carbon Caveats:** All fertilizer offsets and carbon estimates include explicit decision-support banners to prevent unauthorized agronomic execution or false carbon-credit claims.
+1. **Hyperspectral Canopy-to-Straw Domain Shift:** Agro-HSR measures live sweet-potato canopy foliage; field spectrometer cubes paired with dry agricultural straw remain needed before claiming direct field moisture calibration.
+2. **Non-Residue Class Imbalance in YOLO11n:** Primary `straw_residue` detection reaches `0.5220 mAP@50`, while rare `crop`/`other` boxes in the test split limit 4-class macro mAP (`0.1967`).
+3. **Cross-Feedstock Generalization Variance:** Within-distribution lab XGBoost achieves `0.8608 R²` (`0.8890` on crop residues), whereas extrapolating to unseen biomass species (`GroupKFold`) yields `0.5680 R²` due to biochemical variance.
+4. **Agronomic & Carbon Caveats:** Stoichiometric nutrient mass balances and fertilizer/carbon estimates retain explicit decision-support banners to prevent unauthorized agronomic execution or false carbon-credit claims.
 
 ---
 

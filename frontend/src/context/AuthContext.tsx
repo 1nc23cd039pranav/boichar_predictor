@@ -124,13 +124,41 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [rememberUser]
   );
 
+  const adminLogin = useCallback(async (email: string, password: string) => {
+    const normalizedEmail = email.trim().toLowerCase();
+    const res = await fetch(`${API_BASE}/api/admin/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: normalizedEmail, password }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: 'Admin login failed' }));
+      throw new Error(err.detail || 'Admin login failed');
+    }
+    const data = (await res.json()) as { access_token: string; user: User };
+    setToken(data.access_token);
+    setUser(data.user);
+    try {
+      localStorage.setItem(TOKEN_KEY, data.access_token);
+      localStorage.setItem(USER_KEY, JSON.stringify(data.user));
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
   const register = useCallback(
-    async (name: string, email: string, password: string, role = 'farmer') => {
+    async (name: string, email: string, password: string, region = '') => {
       const normalizedEmail = email.trim().toLowerCase();
       const res = await fetch(`${API_BASE}/api/auth/register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: name.trim(), email: normalizedEmail, password, role }),
+        body: JSON.stringify({
+          name: name.trim(),
+          email: normalizedEmail,
+          password,
+          region: region.trim() || null,
+          role: 'farmer',
+        }),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({ detail: 'Registration failed' }));
@@ -192,6 +220,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         loading,
         savedAccounts,
         login,
+        adminLogin,
         register,
         logout,
         updateLocalUser,

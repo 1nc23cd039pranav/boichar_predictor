@@ -42,6 +42,7 @@ runs/
 data/
 !backend/data/
 backend/data/*
+!backend/data/lab/
 !backend/data/splits/
 backend/data/splits/*
 !backend/data/splits/*.json

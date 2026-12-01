@@ -27,6 +27,8 @@ class User(Base):
     role: Mapped[str] = mapped_column(String(32), default="farmer", nullable=False)
     organization: Mapped[Optional[str]] = mapped_column(String(180), nullable=True)
     region: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    preferred_crop: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     created_at: Mapped[str] = mapped_column(
         String(64), default=lambda: _utcnow().isoformat(), nullable=False
     )

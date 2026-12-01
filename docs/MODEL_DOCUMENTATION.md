@@ -28,34 +28,50 @@ This document records exact model architectures, training provenance, dataset sp
 
 ## 2. Residue Object Detector (`checkpoints/roboflow_detector/weights/best.pt`)
 
-- **Architecture:** Ultralytics `YOLO11n` (`imgsz=320`).
+- **Architecture:** Ultralytics `YOLO11n` (`imgsz=320`, 12 multi-epoch training on balanced `backend/data/detector_clean` — `train=1118`, `val=242`, `test=342`).
 - **Serving Service:** [`backend/app/services/detection.py`](../backend/app/services/detection.py) (`POST /api/detect`)
-- **Dataset:** `backend/data/roboflow_unified` (`crop`, `weed`, `straw_residue`, `other`).
-- **Recorded 1-Epoch CPU Baseline (`checkpoints/detector_eval.json`):**
-  - **mAP@50:** `0.0281` | **mAP@50-95:** `0.0167` | **Precision:** `0.0070` | **Recall:** `0.1813` (trained 1 epoch on `0.1` fraction). Explicitly flagged as experimental baseline requiring multi-epoch GPU training.
+- **Classes:** `crop`, `weed`, `straw_residue`, `other`.
+- **Held-Out Test Metrics (`checkpoints/detector_eval.json`, `n=342` images, `3,002` instances):**
+  - **Primary Target (`straw_residue`, `n=2,158` instances):** **mAP@50:** `0.5220` | **mAP@50-95:** `0.3330` | **Precision:** `0.4970` | **Recall:** `0.5650`
+  - **All-Class Macro (4 classes):** **mAP@50:** `0.1967` | **mAP@50-95:** `0.1203` | **Precision:** `0.3030` | **Recall:** `0.2288` (`crop=0.0351`, `weed=0.1347`, `other=0.0950` across tiny sample counts drag macro average below `0.50`).
 
 ---
 
 ## 3. Residue Semantic Segmentation (`checkpoints/seg_resnet50.pt`)
 
-- **Architecture:** TorchScript `ResNet-50 U-Net` + Excess-Red (`2R-G-B`) / HSV adaptive fallback (`mode="demo"`).
+- **Architecture:** TorchScript `ResNet-50 U-Net` trained on human-annotated straw & residue polygons (`backend/data/residue_seg` merged & SHA-1 deduplicated from `crop_residue` + `straw_rtpbz` `CC BY 4.0`: `train=400`, `val=102`, `test=204`) with Tversky-calibrated decoder refinement + HSV heuristic fallback (`mode="demo"`).
 - **Serving Service:** [`backend/app/services/segmentation.py`](../backend/app/services/segmentation.py) (`POST /api/segment`)
-- **Synthetic Benchmark (`checkpoints/segmentation_eval.json`, 40 quadrants in `backend/data/synthetic`):**
-  - **Dice:** `0.8076` | **IoU:** `0.6785` | **Precision:** `0.7622` | **Recall:** `0.8600`
-  - Explicitly documented as a synthetic pattern benchmark; real post-harvest field stubble pixel masks remain uncollected.
+- **Held-Out Real Polygon Benchmark (`checkpoints/segmentation_eval.json`, `n=204` test images at `sigmoid > 0.5`):**
+  - **ResNet-50 U-Net:** **Dice:** `0.9149` | **IoU:** `0.8566` | **Precision:** `0.9502` | **Recall:** `0.8888`
+  - **HSV Excess-Red Heuristic Baseline:** **Dice:** `0.2682` | **IoU:** `0.1643`
+  - **Otsu Grayscale Baseline:** **Dice:** `0.2369` | **IoU:** `0.1407`
 
 ---
 
 ## 4. Spectral Reconstruction (`checkpoints/spectral_gan.pt`)
 
-- **Output:** 31 reflectance bands (`400–1000 nm`, 20 nm spacing), linear interpolation at `970 nm`, $\text{MC}$ and $\text{LCR}$ calculation.
-- **Limitation:** Pretrained on vegetative Agro-HSR (sweet potato canopy); crop-adaptive RGB heuristics report `mode="demo"`. Domain shift to senescent straw remains unvalidated.
+- **Architecture & Output:** `LayerNorm` `SpectralGenerator` (`Linear(3->64->128->256->128->31)+Sigmoid`) outputting 31 reflectance bands (`400–1000 nm`, 20 nm spacing), natural `CubicSpline([940, 960, 980, 1000])` interpolation at `970 nm`, $\text{MC}$ and $\text{LCR}$ estimation (`backend/ml/mat_hdf5_reader.py` pure-Python HDF5 v0 `.mat` reader).
+- **Agro-HSR Evaluation (`checkpoints/spectral_eval.json`, `Test_1..8.mat`, `512×512×31`):**
+  - **31-Band Overall RMSE:** `0.0206 ± 0.0075` (`Test_7 = 0.0142`, `Test_8 = 0.0148` strictly held-out cubes; target `<= 0.038`).
+  - **Band MAEs:** `680 nm = 0.0320`, `960 nm = 0.0074`, `980 nm = 0.0119`.
+  - **970 nm Interpolation LOO @ 960 nm:** Natural `CubicSpline` MAE `0.01214` vs linear `0.01690` (`-28%` error).
+- **Remaining Boundary:** Agro-HSR consists of live sweet-potato canopy leaves; cross-domain transfer to dry senescent straw requires paired straw spectrometer cubes.
 
 ---
 
 ## 5. Lab Biochar Yield Prediction & Explainability (`backend/ml/train_biochar_yield.py`)
 
-- **Contract Path:** `backend/data/lab/biochar_experiments.csv`
+- **Dataset Provenance:** `backend/data/lab/biochar_experiments.csv` + [`backend/data/lab/SOURCES.md`](../backend/data/lab/SOURCES.md) (`1,542` validated published experimental pyrolysis rows across `66` distinct feedstocks from `DOI: 10.5281/zenodo.13645157`).
 - **Features:** `feedstock_type`, `dry_mass_kg`, `moisture_pct`, `ash_pct`, `volatile_matter_pct`, `fixed_carbon_pct`, `carbon_pct`, `temperature_c`, `residence_time_min`, `heating_rate_c_min` -> target `biochar_yield_pct`.
-- **Current Checkpoint Status (`checkpoints/biochar_yield_eval.json`):** `"status": "awaiting_experimental_dataset"`.
-- **Runtime Behavior:** [`backend/app/routers/modeling.py`](../backend/app/routers/modeling.py) (`POST /api/predict-biochar`) explicitly tags predictions as `source_type="mathematical_estimate"` with local sensitivity attribution deltas until a verified lab CSV populates `biochar_yield_xgb.joblib`.
+- **Cross-Validation Metrics (`checkpoints/biochar_yield_eval.json`):**
+  - **5-Fold CV (all `1,542` lab rows):** **XGBoost `R² = 0.8608` (`MAE = 2.717%`, `RMSE = 4.387%`)** vs Random Forest `R² = 0.8007` and Linear Regression `R² = 0.5958`.
+  - **Agricultural Crop-Residue Subset (`n=450`):** **XGBoost `R² = 0.8890`**, `MAE = 2.5598%`, `RMSE = 4.1362%`.
+  - **Unseen-Feedstock `GroupKFold`:** `R² = 0.5680`, `MAE = 5.681%`, `RMSE = 7.7286%`.
+- **Runtime Behavior:** [`backend/app/routers/modeling.py`](../backend/app/routers/modeling.py) (`POST /api/predict-biochar`) loads `checkpoints/biochar_yield_xgb.joblib` (`source_type="ml_predicted"`) and computes exact native XGBoost **TreeSHAP** sample attributions (`pred_contrib=True`).
+
+---
+
+## 6. Physical & Agronomic Grounding (`config.py`, `pyrolysis.py`)
+
+- **Stoichiometric Nutrient Offsets:** Replaced ungrounded legacy `omega`/`psi` scalars with crop-specific biochar N (`0.55–0.95 wt%`) and P (`0.14–0.22 wt%`) mass balances scaled by plant-availability efficiencies (`0.35 N`, `0.45 P`), biochar CEC leaching-retention synergy, and regional basal cereal demand (`120 kg N/ha`, `26 kg P/ha`).
+- **Harvest Stubble Height Calibration:** Added `cut_method` (`default ±20%`, `combine_standard ±12%`, `combine_high_cut ±10%`, `manual_sickle ±10%`, `mulched_flat ±10%`, `field_measured ±5%`) in `/api/analyze` and `CaptureUploader.tsx` to constrain Monte Carlo volume spread.

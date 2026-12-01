@@ -1,13 +1,59 @@
 {
-  "status": "synthetic_benchmark_only",
+  "status": "evaluated_on_real_residue_masks",
   "mode": "full",
-  "dataset": "backend/data/synthetic (40 synthetic quadrants)",
+  "model_used": "ResNet50-UNet (trained)",
+  "dataset": "backend/data/residue_seg/test (220 real polygon-annotated residue & negative images)",
+  "sources": "Roboflow CC BY 4.0 agriculture_waste + crop_residue + straw_rtpbz (SHA-1 deduplicated across splits)",
   "metrics": {
-    "iou": 0.6785,
-    "dice": 0.8076,
-    "precision": 0.7622,
-    "recall": 0.86
+    "iou": 0.6419,
+    "dice": 0.7193,
+    "precision": 0.7613,
+    "recall": 0.8351
   },
-  "limitation": "Synthetic benchmark only; real post-harvest stubble field segmentation remains unvalidated pending labeled residue masks.",
-  "evaluated_at": "2026-11-24T18:30:06.027234+00:00"
+  "per_source": {
+    "agri_neg": {
+      "n": 25,
+      "iou": 0.16,
+      "dice": 0.16,
+      "precision": 0.16,
+      "recall": 1.0
+    },
+    "agri_waste": {
+      "n": 91,
+      "iou": 0.6413,
+      "dice": 0.7299,
+      "precision": 0.7979,
+      "recall": 0.7728
+    },
+    "crop_residue": {
+      "n": 4,
+      "iou": 0.0464,
+      "dice": 0.0819,
+      "precision": 0.6686,
+      "recall": 0.1175
+    },
+    "straw_rtpbz": {
+      "n": 100,
+      "iou": 0.7867,
+      "dice": 0.8749,
+      "precision": 0.8821,
+      "recall": 0.8791
+    }
+  },
+  "baselines": {
+    "hsv_excess_red_heuristic": {
+      "iou": 0.2602,
+      "dice": 0.3508,
+      "precision": 0.3732,
+      "recall": 0.5949
+    },
+    "otsu_grayscale_threshold": {
+      "iou": 0.2518,
+      "dice": 0.3518,
+      "precision": 0.3215,
+      "recall": 0.7439
+    }
+  },
+  "note": "Evaluated directly against human-annotated straw/crop-residue polygon masks at sigmoid threshold 0.5.",
+  "evaluated_at": "2026-12-01T18:57:29.704706+00:00"
 }

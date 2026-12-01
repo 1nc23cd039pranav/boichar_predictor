@@ -11,7 +11,6 @@ export function Footer() {
         </p>
         <nav className="footer__links" aria-label="Footer navigation">
           <Link to="/method">Methodology</Link>
-          <Link to="/accuracy">Accuracy & Limits</Link>
           <Link to="/terms">Terms</Link>
           <Link to="/privacy">Privacy</Link>
         </nav>

@@ -33,7 +33,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response, JSONResponse
 
 from app.config import (
-    DEFAULT_AREA_M2, DEFAULT_HEIGHT_M, HEIGHT_DEFAULTS, HARVEST_CUT_METHODS,
+    DEFAULT_AREA_M2, DEFAULT_HEIGHT_M, HEIGHT_DEFAULTS,
     SEG_MODEL_VERSION, SPECTRAL_MODEL_VERSION, REGRESSION_MODEL_VERSION,
     GEMINI_MODEL,
     CORS_ORIGINS,
@@ -41,13 +41,12 @@ from app.config import (
 )
 from app.schemas import (
     AnalysisResponse, CalibrationResult, ClassificationSummary, CropType,
-    DetectionBox, DetectionSummary, HealthResponse, ModelInfoResponse,
+    DetectionSummary, HealthResponse, ModelInfoResponse,
     PyrolysisResult, ReportRequest, RunMode, SegmentationResult, SpectralBand,
     SpectralResult, YieldRange, AdvisoryResult, AnalysisLog,
 )
 from app.services.calibration  import detect_and_calibrate
-from app.services.classification import classify_residue
-from app.services.detection     import detect_residues
+from app.services.crop_vision  import auto_detect_crop_and_residue
 from app.services.segmentation  import segment_field
 from app.services.spectral_gan  import predict_spectrum
 from app.services.pyrolysis     import compute_yield
@@ -59,7 +58,6 @@ from app.services.image_quality import assess_image_quality
 from app.db.database import init_db
 from app.routers import auth as auth_router
 from app.routers import biomass as biomass_router
-from app.routers import economics as economics_router
 from app.routers import dashboard as dashboard_router
 from app.routers import carbon as carbon_router
 from app.routers import chat as chat_router
@@ -107,8 +105,9 @@ def _resize_for_pipeline(bgr: np.ndarray) -> np.ndarray:
 async def lifespan(app: FastAPI):
     logger.info("Starting up – loading models and warming up pipeline…")
     initialize_database()
-    from app.routers.auth import initialize_users_table
+    from app.routers.auth import initialize_users_table, ensure_admin_seed
     initialize_users_table()
+    ensure_admin_seed()
     init_db()
     # Warm-up: pre-load segmentation + spectral models at startup so the
     # first real request does not pay the cold-start penalty.
@@ -146,7 +145,6 @@ app = FastAPI(
 # Register routers (legacy /api/analyses route remains preserved below)
 app.include_router(auth_router.router)
 app.include_router(biomass_router.router)
-app.include_router(economics_router.router)
 app.include_router(dashboard_router.router)
 app.include_router(carbon_router.router)
 app.include_router(chat_router.router)
@@ -248,7 +246,7 @@ async def analyses(limit: int = 50):
 async def analyze(
     request: Request,
     image:          UploadFile = File(..., description="Field photograph (JPEG/PNG, max 20 MB)"),
-    crop:           CropType   = Form(...),
+    crop:           Optional[str] = Form(default="auto", description="Optional canonical crop or 'auto' for visual crop detection"),
     area_m2:        float      = Form(default=DEFAULT_AREA_M2, ge=0.01, le=10000.0),
     stubble_height: Optional[float] = Form(default=None, ge=0.01, le=5.0),
     moisture_override: Optional[float] = Form(default=None, ge=0.0, lt=1.0),
@@ -259,10 +257,20 @@ async def analyze(
     soil_type: Optional[str] = Form(default=None),
     soil_ph: Optional[float] = Form(default=None, ge=3.0, le=11.0),
     next_crop: Optional[str] = Form(default=None, max_length=80),
-    cut_method: Optional[str] = Form(default=None, max_length=40),
 ):
     t_total = time.perf_counter()
     _enforce_rate_limit(request.client.host if request.client else "unknown")
+
+    explicit_crop: Optional[CropType] = None
+    crop_param = (crop or "auto").strip().lower()
+    if crop_param and crop_param != "auto":
+        try:
+            explicit_crop = CropType(crop_param)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Unsupported crop '{crop}'. Omit 'crop' or pass 'auto' for automatic detection.",
+            ) from exc
 
     # ---- File validation ----
     if image.content_type not in ALLOWED_TYPES:
@@ -283,11 +291,21 @@ async def analyze(
     # This has no meaningful accuracy impact and cuts CPU time by 4–9× on
     # typical smartphone photos (4 MP → ~1 MP).
     bgr = _resize_for_pipeline(bgr)
-    crop_str = crop.value
+
+    # ---- Stage 0: Automatic Crop Variety & Residue Vision Detection ----
+    vision_out = auto_detect_crop_and_residue(bgr, explicit_crop=explicit_crop)
+    crop_enum: CropType = vision_out["crop"]
+    crop_str = crop_enum.value
+    detected_variety = vision_out["detected_crop_variety"]
+    residue_type = vision_out["residue_type"]
+    det_conf = vision_out["detection_confidence"]
+    det_source = vision_out["detection_source"]
+    is_crop_image = vision_out["is_crop_image"]
+    visual_condition = vision_out["visual_condition"]
+    non_crop_warning = vision_out["non_crop_warning"]
+
     base_h = HEIGHT_DEFAULTS.get(crop_str, DEFAULT_HEIGHT_M)
-    cm_key = (cut_method or "default").strip().lower()
-    cm_mult = float(HARVEST_CUT_METHODS.get(cm_key, HARVEST_CUT_METHODS["default"])["height_mult"])
-    h_stubble = stubble_height or round(base_h * cm_mult, 4)
+    h_stubble = stubble_height or base_h
 
     # ---- Stage 1: Calibration ----
     t1 = time.perf_counter()
@@ -320,32 +338,21 @@ async def analyze(
         mode=RunMode(seg_out["mode"]),
     )
 
-    # Optional non-blocking classification & object detection summaries
     cls_summary: Optional[ClassificationSummary] = None
+    cls_raw = vision_out.get("classification")
+    if cls_raw:
+        try:
+            cls_summary = ClassificationSummary(
+                predicted_category=cls_raw["predicted_category"],
+                confidence=cls_raw["confidence"],
+                is_supported=cls_raw["is_supported"],
+                alternatives=cls_raw.get("alternatives", []),
+                model_version=cls_raw.get("model_version", "unknown"),
+                note=cls_raw.get("note", ""),
+            )
+        except Exception as exc:
+            logger.debug("Optional classification summary skipped: %s", exc)
     det_summary: Optional[DetectionSummary] = None
-    try:
-        cls_raw = classify_residue(bgr)
-        cls_summary = ClassificationSummary(
-            predicted_category=cls_raw["predicted_category"],
-            confidence=cls_raw["confidence"],
-            is_supported=cls_raw["is_supported"],
-            alternatives=cls_raw.get("alternatives", []),
-            model_version=cls_raw.get("model_version", "unknown"),
-            note=cls_raw.get("note", ""),
-        )
-    except Exception as exc:
-        logger.debug("Optional classification skipped: %s", exc)
-    try:
-        det_raw = detect_residues(field_image)
-        det_summary = DetectionSummary(
-            available=det_raw["available"],
-            model_used=det_raw["model_used"],
-            instance_count=det_raw.get("instance_count", 0),
-            detections=[DetectionBox(**d) for d in det_raw.get("detections", [])],
-            note=det_raw.get("note", ""),
-        )
-    except Exception as exc:
-        logger.debug("Optional detection skipped: %s", exc)
 
     # ---- Stage 3: Spectral reconstruction ----
     t3 = time.perf_counter()
@@ -371,13 +378,13 @@ async def analyze(
         mc=mc,
         lcr=lcr,
         area_m2=area_m2,
-        height_m=stubble_height,
+        height_m=h_stubble,
         temperature_c=pyrolysis_temperature_c,
         kiln_type=kiln_type,
         residue_density_kg_m3=residue_density_kg_m3,
         carbon_price_inr_per_tco2e=carbon_price_inr_per_tco2e,
         soil_type=soil_type if soil_type in SOIL_TYPES else None,
-        cut_method=cut_method,
+        cut_method=None,
     )
     logger.info("Pyrolysis: yield_central=%.3f kg, N_offset=%.1f%%, P_offset=%.1f%%",
                 pyr_out.biochar_yield.central, pyr_out.n_offset_pct, pyr_out.p_offset_pct)
@@ -396,8 +403,8 @@ async def analyze(
         n_offset_note="Stoichiometric crop-biochar N mass-balance + leaching-retention estimate (not a soil lab test).",
         p_offset_note="Stoichiometric citrate-soluble biochar ash-P mass-balance estimate (not a soil lab test).",
         high_cn_flag=pyr_out.high_cn_flag,
-        uncertainty_note=f"Uncertainty propagated via Monte Carlo (±{unc_pct}% height [{pyr_out.cut_method}], ±10% MC, ±10% LCR).",
-        cut_method=pyr_out.cut_method,
+        uncertainty_note=f"Uncertainty propagated via Monte Carlo (±{unc_pct}% height, ±10% MC, ±10% LCR).",
+        cut_method="default",
         height_rel_uncertainty=pyr_out.height_rel_uncertainty,
         temperature_c=pyr_out.temperature_c,
         kiln_type=pyr_out.kiln_type,
@@ -429,16 +436,28 @@ async def analyze(
         mc=mc,
         n_offset_pct=pyr_out.n_offset_pct,
         p_offset_pct=pyr_out.p_offset_pct,
+        detected_crop_variety=detected_variety,
+        residue_type=residue_type,
+        visual_condition=visual_condition,
+        is_crop_image=is_crop_image,
+        carbon_sequestered_kg_co2e=pyr_out.carbon_sequestered_kg_co2e,
+        temperature_c=pyrolysis_temperature_c,
+        kiln_type=kiln_type,
     )
 
     adv_result = AdvisoryResult(
         recommended_crop=adv_out.get("recommended_crop", "?"),
+        crop_handling=adv_out.get("crop_handling", ""),
+        pyrolysis_approach=adv_out.get("pyrolysis_approach", ""),
+        soil_application=adv_out.get("soil_application", ""),
+        key_risks=adv_out.get("key_risks", ""),
         reasoning=adv_out.get("reasoning", ""),
         fertilizer_plan=adv_out.get("fertilizer_plan", ""),
         soil_impact=adv_out.get("soil_impact", ""),
         caveats=adv_out.get("caveats", ""),
         ai_generated=adv_out.get("ai_generated", False),
         fallback_label=adv_out.get("fallback_label"),
+        advisory_error=adv_out.get("advisory_error"),
     )
 
     # ---- Encode images in parallel (each is independent) ----
@@ -459,7 +478,14 @@ async def analyze(
 
     response = AnalysisResponse(
         mode=mode,
-        crop=crop,
+        crop=crop_enum,
+        detected_crop_variety=detected_variety,
+        residue_type=residue_type,
+        detection_confidence=det_conf,
+        detection_source=det_source,
+        is_crop_image=is_crop_image,
+        visual_condition=visual_condition,
+        non_crop_warning=non_crop_warning,
         area_m2=area_m2,
         stubble_height_m=h_stubble,
         calibration=cal_result,
@@ -487,12 +513,14 @@ async def analyze(
         },
         evidence=get_evidence_summary(),
         confidence_level=(
-            "Low" if quality.out_of_distribution or seg_result.mode == RunMode.demo
-            else "Medium" if quality.warnings or not cal_result.detected
+            "Low" if (not is_crop_image or quality.out_of_distribution or seg_result.mode == RunMode.demo)
+            else "Medium" if quality.warnings or not cal_result.detected or det_conf < 0.65
             else "High"
         ),
         confidence_reasons=[
+            *([non_crop_warning] if non_crop_warning else []),
             *quality.warnings,
+            f"Crop variety auto-detected as {detected_variety} ({det_conf:.0%} confidence via {det_source}).",
             "Segmentation is a proxy/demo path." if seg_result.mode == RunMode.demo else "Segmentation checkpoint available.",
             "Reference object was not detected; scale uses manual area." if not cal_result.detected else "Reference card detected for image scale.",
         ],

@@ -1,104 +1,29 @@
 /**
- * CaptureUploader.tsx - Interactive, accessible field image uploader & parameter form.
+ * CaptureUploader.tsx - Field image uploader & live camera capture form.
+ * Crops and residue types are automatically detected from the uploaded image.
  */
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { DragEvent, ChangeEvent } from 'react';
-import type { CropType } from '../types/analysis';
 import { Button } from './ui/Button';
 import { Alert } from './ui/Alert';
 import { FormField } from './ui/FormField';
-
-export type HarvestCutMethod =
-  | 'default'
-  | 'combine_standard'
-  | 'combine_high_cut'
-  | 'manual_sickle'
-  | 'mulched_flat'
-  | 'field_measured';
-
-const CUT_METHOD_PRESETS: Record<HarvestCutMethod, { label: string; mult: number; hint: string }> = {
-  default: { label: 'Crop default (±20%)', mult: 1.0, hint: 'Default uncalibrated variance (±20%)' },
-  combine_standard: { label: 'Combine harvester cut (±12%)', mult: 1.0, hint: 'Standard combine cutterbar height (±12%)' },
-  combine_high_cut: { label: 'Combine high-cut (±10%)', mult: 1.5, hint: 'Tall standing stubble (+50%, ±10%)' },
-  manual_sickle: { label: 'Manual sickle close cut (±10%)', mult: 0.625, hint: 'Low manual harvest cut (±10%)' },
-  mulched_flat: { label: 'Mulched / flattened mat (±10%)', mult: 0.45, hint: 'Chopped residue thickness (±10%)' },
-  field_measured: { label: 'Direct ruler measured (±5%)', mult: 1.0, hint: 'On-site ruler measurement (±5%)' },
-};
+import { CameraCaptureModal } from './CameraCaptureModal';
+import { resizeImageFile } from '../utils/imageResize';
 
 export interface CaptureUploaderProps {
   onSubmit: (params: {
     image: File;
-    crop: CropType;
     area_m2: number;
-    stubble_height: number;
-    cut_method?: HarvestCutMethod;
+    stubble_height?: number;
   }) => void;
+  onImageChange?: () => void;
   loading: boolean;
   onCancel?: () => void;
 }
 
-const CROP_METADATA: Record<
-  CropType,
-  {
-    name: string;
-    icon: string;
-    stubbleDefault: number;
-    bulkDensity: number;
-    tag: string;
-    description: string;
-  }
-> = {
-  wheat: {
-    name: 'Wheat Stubble',
-    icon: '🌾',
-    stubbleDefault: 0.08,
-    bulkDensity: 65,
-    tag: 'Desiccated Straw',
-    description: 'Golden-tan residue. High C:N ratio; promotes legume rotation.',
-  },
-  rice: {
-    name: 'Rice Paddy Straw',
-    icon: '🌿',
-    stubbleDefault: 0.1,
-    bulkDensity: 70,
-    tag: 'Siliceous Straw',
-    description: 'Pale, high-silica straw with elevated residual harvest moisture.',
-  },
-  maize: {
-    name: 'Maize Stover',
-    icon: '🌽',
-    stubbleDefault: 0.12,
-    bulkDensity: 55,
-    tag: 'Coarse Stalks',
-    description: 'Thick lignified stover; higher dry biomass per unit volume.',
-  },
-  sugarcane: {
-    name: 'Sugarcane Trash',
-    icon: '🎋',
-    stubbleDefault: 0.15,
-    bulkDensity: 120,
-    tag: 'Fibrous Tops',
-    description: 'Dense post-harvest cane leaves & tops; high field-moist density.',
-  },
-  rice_husk: {
-    name: 'Rice Husk',
-    icon: '🌾',
-    stubbleDefault: 0.05,
-    bulkDensity: 100,
-    tag: 'Mill Byproduct',
-    description: 'Uniform high-silica mill husk ideal for gasification or retort char.',
-  },
-  unknown: {
-    name: 'Other Residue',
-    icon: '🌱',
-    stubbleDefault: 0.1,
-    bulkDensity: 75,
-    tag: 'General Screening',
-    description: 'Fallback density & LCR baseline when residue variety is unverified.',
-  },
-};
+type SamplePreset = 'wheat' | 'rice' | 'maize';
 
-function createSyntheticFieldFile(crop: CropType): Promise<File> {
+function createSyntheticFieldFile(kind: SamplePreset): Promise<File> {
   return new Promise((resolve, reject) => {
     const canvas = document.createElement('canvas');
     canvas.width = 640;
@@ -110,10 +35,10 @@ function createSyntheticFieldFile(crop: CropType): Promise<File> {
     }
 
     const soilGradient = ctx.createLinearGradient(0, 0, 640, 480);
-    if (crop === 'rice') {
+    if (kind === 'rice') {
       soilGradient.addColorStop(0, '#5a4f43');
       soilGradient.addColorStop(1, '#3e362e');
-    } else if (crop === 'maize') {
+    } else if (kind === 'maize') {
       soilGradient.addColorStop(0, '#66533f');
       soilGradient.addColorStop(1, '#47392a');
     } else {
@@ -133,14 +58,14 @@ function createSyntheticFieldFile(crop: CropType): Promise<File> {
       ctx.fill();
     }
 
-    const numStraws = crop === 'maize' ? 120 : crop === 'rice' ? 380 : 320;
-    ctx.lineWidth = crop === 'maize' ? 7 : crop === 'rice' ? 2.5 : 3.5;
+    const numStraws = kind === 'maize' ? 120 : kind === 'rice' ? 380 : 320;
+    ctx.lineWidth = kind === 'maize' ? 7 : kind === 'rice' ? 2.5 : 3.5;
     ctx.lineCap = 'round';
 
     const colors =
-      crop === 'rice'
+      kind === 'rice'
         ? ['#e6dbb8', '#d9cca3', '#f0e6c8', '#c9bd93']
-        : crop === 'maize'
+        : kind === 'maize'
         ? ['#d4b270', '#bfa061', '#e0c78b', '#8f7341']
         : ['#e5c158', '#d6b045', '#edd279', '#bfa141'];
 
@@ -179,7 +104,7 @@ function createSyntheticFieldFile(crop: CropType): Promise<File> {
           reject(new Error('Could not encode sample canvas image'));
           return;
         }
-        resolve(new File([blob], `sample_${crop}_field.jpg`, { type: 'image/jpeg' }));
+        resolve(new File([blob], `sample_${kind}_field.jpg`, { type: 'image/jpeg' }));
       },
       'image/jpeg',
       0.92
@@ -187,52 +112,74 @@ function createSyntheticFieldFile(crop: CropType): Promise<File> {
   });
 }
 
-export const CaptureUploader: React.FC<CaptureUploaderProps> = ({ onSubmit, loading, onCancel }) => {
+export const CaptureUploader: React.FC<CaptureUploaderProps> = ({
+  onSubmit,
+  onImageChange,
+  loading,
+  onCancel,
+}) => {
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [imgDimensions, setImgDimensions] = useState<{ w: number; h: number } | null>(null);
   const [dragging, setDragging] = useState(false);
-  const [crop, setCrop] = useState<CropType>('wheat');
-  const [cutMethod, setCutMethod] = useState<HarvestCutMethod>('combine_standard');
   const [area, setArea] = useState('1');
-  const [height, setHeight] = useState(String(CROP_METADATA.wheat.stubbleDefault));
+  const [height, setHeight] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [showGuide, setShowGuide] = useState(false);
   const [presetLoading, setPresetLoading] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const cameraInputRef = useRef<HTMLInputElement>(null);
+  const previewUrlRef = useRef<string | null>(null);
 
-  const acceptFile = useCallback((f: File) => {
-    if (!f.type.match(/^image\/(jpeg|png|jpg)$/)) {
-      setErrors((e) => ({ ...e, file: 'Only JPEG or PNG images are accepted.' }));
-      return;
+  const revokePreview = useCallback(() => {
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current);
+      previewUrlRef.current = null;
     }
-    if (f.size > 20 * 1024 * 1024) {
-      setErrors((e) => ({ ...e, file: 'File must be smaller than 20 MB.' }));
-      return;
-    }
-    setErrors((e) => {
-      const next = { ...e };
-      delete next.file;
-      return next;
-    });
-    setFile(f);
-    const url = URL.createObjectURL(f);
-    setPreview(url);
-
-    const img = new Image();
-    img.onload = () => setImgDimensions({ w: img.width, h: img.height });
-    img.src = url;
   }, []);
 
-  const handlePresetSelect = async (selectedCrop: CropType) => {
+  useEffect(() => {
+    return () => revokePreview();
+  }, [revokePreview]);
+
+  const acceptFile = useCallback(
+    async (rawFile: File) => {
+      if (!rawFile.type.match(/^image\/(jpeg|png|jpg|webp)$/)) {
+        setErrors((e) => ({ ...e, file: 'Only JPEG, PNG, or WebP images are accepted.' }));
+        return;
+      }
+      if (rawFile.size > 20 * 1024 * 1024) {
+        setErrors((e) => ({ ...e, file: 'File must be smaller than 20 MB.' }));
+        return;
+      }
+
+      onImageChange?.();
+      const processed = await resizeImageFile(rawFile, 1600, 0.85);
+      setErrors((e) => {
+        const next = { ...e };
+        delete next.file;
+        return next;
+      });
+      setFile(processed);
+
+      revokePreview();
+      const url = URL.createObjectURL(processed);
+      previewUrlRef.current = url;
+      setPreview(url);
+
+      const img = new Image();
+      img.onload = () => setImgDimensions({ w: img.width, h: img.height });
+      img.src = url;
+    },
+    [onImageChange, revokePreview]
+  );
+
+  const handlePresetSelect = async (preset: SamplePreset) => {
     setPresetLoading(true);
-    setCrop(selectedCrop);
-    setHeight(String(CROP_METADATA[selectedCrop].stubbleDefault));
     try {
-      const sampleFile = await createSyntheticFieldFile(selectedCrop);
-      acceptFile(sampleFile);
+      const sampleFile = await createSyntheticFieldFile(preset);
+      await acceptFile(sampleFile);
     } catch {
       setErrors((e) => ({ ...e, file: 'Could not generate sample field image.' }));
     } finally {
@@ -241,6 +188,8 @@ export const CaptureUploader: React.FC<CaptureUploaderProps> = ({ onSubmit, load
   };
 
   const handleClearFile = () => {
+    onImageChange?.();
+    revokePreview();
     setFile(null);
     setPreview(null);
     setImgDimensions(null);
@@ -252,14 +201,14 @@ export const CaptureUploader: React.FC<CaptureUploaderProps> = ({ onSubmit, load
       e.preventDefault();
       setDragging(false);
       const dropped = e.dataTransfer.files[0];
-      if (dropped) acceptFile(dropped);
+      if (dropped) void acceptFile(dropped);
     },
     [acceptFile]
   );
 
   const onFileChange = (e: ChangeEvent<HTMLInputElement>) => {
     const picked = e.target.files?.[0];
-    if (picked) acceptFile(picked);
+    if (picked) void acceptFile(picked);
   };
 
   const validate = (): boolean => {
@@ -269,9 +218,11 @@ export const CaptureUploader: React.FC<CaptureUploaderProps> = ({ onSubmit, load
     if (!Number.isFinite(areaValue) || areaValue <= 0 || areaValue > 10000) {
       next.area = 'Enter an area between 0.01 and 10,000 m².';
     }
-    const heightValue = Number(height);
-    if (!Number.isFinite(heightValue) || heightValue <= 0 || heightValue > 5) {
-      next.height = 'Enter a stubble height between 0.01 and 5 m.';
+    if (height.trim() !== '') {
+      const heightValue = Number(height);
+      if (!Number.isFinite(heightValue) || heightValue <= 0 || heightValue > 5) {
+        next.height = 'Enter an optional height between 0.01 and 5 m, or leave blank.';
+      }
     }
     setErrors(next);
     return Object.keys(next).length === 0;
@@ -282,77 +233,39 @@ export const CaptureUploader: React.FC<CaptureUploaderProps> = ({ onSubmit, load
     if (!validate() || !file) return;
     onSubmit({
       image: file,
-      crop,
       area_m2: Number(area),
-      stubble_height: Number(height),
-      cut_method: cutMethod,
+      ...(height.trim() !== '' ? { stubble_height: Number(height) } : {}),
     });
   };
 
   return (
     <form onSubmit={handleSubmit} className="stack stack--8" noValidate>
-      {/* 1. Crop Variety */}
-      <div className="stack stack--2">
-        <span className="field__label">
-          Select Crop Variety
-          <span className="field__hint" style={{ marginLeft: 8 }}>
-            Adjusts bulk density, stubble height default, and spectral baseline
-          </span>
-        </span>
-        <div className="crop-selector-grid" role="radiogroup" aria-label="Crop variety">
-          {(Object.keys(CROP_METADATA) as CropType[]).map((cKey) => {
-            const meta = CROP_METADATA[cKey];
-            const isSelected = crop === cKey;
-            return (
-              <button
-                type="button"
-                role="radio"
-                aria-checked={isSelected}
-                key={cKey}
-                className={`crop-card ${isSelected ? 'crop-card--selected' : ''}`}
-                onClick={() => {
-                  setCrop(cKey);
-                  const mult = CUT_METHOD_PRESETS[cutMethod].mult;
-                  setHeight((meta.stubbleDefault * mult).toFixed(2));
-                }}
-              >
-                <div className="crop-card__header">
-                  <span className="crop-card__icon" aria-hidden="true">
-                    {meta.icon}
-                  </span>
-                  <span className="crop-card__tag">{meta.tag}</span>
-                </div>
-                <div className="crop-card__title">{meta.name}</div>
-                <div className="crop-card__desc">{meta.description}</div>
-                <div className="crop-card__specs">
-                  <span>
-                    Height: <strong>{(meta.stubbleDefault * 100).toFixed(0)} cm</strong>
-                  </span>
-                  <span>
-                    Density: <strong>{meta.bulkDensity} kg/m³</strong>
-                  </span>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* 2. Photo Dropzone + Quick Sample Presets */}
+      {/* 1. Photo Dropzone + Live Camera + Sample Field Helpers */}
       <div className="stack stack--3">
         <div className="split-row">
-          <span className="field__label">Field Photograph</span>
+          <span className="field__label">
+            Field Photograph
+            <span className="field__hint" style={{ marginLeft: 8 }}>
+              Crop variety &amp; residue type are detected automatically from your photo
+            </span>
+          </span>
           <div className="preset-pill-group">
-            <span className="text-xs text-muted">Try sample field:</span>
-            {(['wheat', 'rice', 'maize'] as CropType[]).map((preset) => (
+            <span className="text-xs text-muted">Sample photos:</span>
+            {(
+              [
+                { id: 'wheat', label: '🌾 Wheat Sample' },
+                { id: 'rice', label: '🌿 Rice Sample' },
+                { id: 'maize', label: '🌽 Maize Sample' },
+              ] as const
+            ).map((preset) => (
               <button
-                key={preset}
+                key={preset.id}
                 type="button"
                 className="btn btn--pill"
                 disabled={presetLoading || loading}
-                onClick={() => handlePresetSelect(preset)}
+                onClick={() => void handlePresetSelect(preset.id)}
               >
-                {CROP_METADATA[preset].icon} {preset.charAt(0).toUpperCase() + preset.slice(1)}
+                {preset.label}
               </button>
             ))}
           </div>
@@ -379,8 +292,8 @@ export const CaptureUploader: React.FC<CaptureUploaderProps> = ({ onSubmit, load
                   </div>
                 </div>
                 <div className="upload-preview-actions">
-                  <Button type="button" variant="outline" size="sm" onClick={() => cameraInputRef.current?.click()}>
-                    Retake
+                  <Button type="button" variant="outline" size="sm" onClick={() => setCameraOpen(true)}>
+                    Retake with Camera
                   </Button>
                   <Button type="button" variant="outline" size="sm" onClick={() => fileInputRef.current?.click()}>
                     Choose Other
@@ -403,16 +316,16 @@ export const CaptureUploader: React.FC<CaptureUploaderProps> = ({ onSubmit, load
                 </svg>
               </div>
               <div className="upload-zone__title">
-                {presetLoading ? 'Generating sample photo…' : 'Drag and drop a field photo, or select below'}
+                {presetLoading ? 'Generating sample photo…' : 'Upload a field photo or open live camera'}
               </div>
               <div className="upload-zone__subtitle">
-                JPEG or PNG up to 20 MB · Works with smartphone captures · ID-1 card auto-detected when placed
+                Auto-resized to ≤1600 px JPEG for fast upload · ID-1 calibration card detected when placed
               </div>
               <div className="upload-zone__actions">
                 <Button
                   type="button"
                   variant="primary"
-                  onClick={() => cameraInputRef.current?.click()}
+                  onClick={() => setCameraOpen(true)}
                   disabled={loading || presetLoading}
                 >
                   Take photo
@@ -423,7 +336,7 @@ export const CaptureUploader: React.FC<CaptureUploaderProps> = ({ onSubmit, load
                   onClick={() => fileInputRef.current?.click()}
                   disabled={loading || presetLoading}
                 >
-                  Choose from device
+                  Upload image
                 </Button>
               </div>
             </div>
@@ -433,19 +346,10 @@ export const CaptureUploader: React.FC<CaptureUploaderProps> = ({ onSubmit, load
             ref={fileInputRef}
             type="file"
             id="field-image-input"
-            accept="image/jpeg,image/png,image/jpg"
+            accept="image/jpeg,image/png,image/jpg,image/webp"
             onChange={onFileChange}
             style={{ display: 'none' }}
             aria-label="Select field image from device"
-          />
-          <input
-            ref={cameraInputRef}
-            type="file"
-            accept="image/jpeg,image/png,image/jpg"
-            capture="environment"
-            onChange={onFileChange}
-            style={{ display: 'none' }}
-            aria-label="Take field photo with camera"
           />
         </div>
         {errors.file && (
@@ -455,7 +359,7 @@ export const CaptureUploader: React.FC<CaptureUploaderProps> = ({ onSubmit, load
         )}
       </div>
 
-      {/* 3. Card placement tips */}
+      {/* 2. Card placement tips */}
       <div>
         <button
           type="button"
@@ -485,7 +389,7 @@ export const CaptureUploader: React.FC<CaptureUploaderProps> = ({ onSubmit, load
         )}
       </div>
 
-      {/* 4. Area, Height & Harvest Calibration */}
+      {/* 3. Field Area & Optional Measured Depth */}
       <div className="form-row">
         <FormField id="area-input" label="Field area (m²)" error={errors.area}>
           <input
@@ -503,53 +407,30 @@ export const CaptureUploader: React.FC<CaptureUploaderProps> = ({ onSubmit, load
         </FormField>
 
         <FormField
-          id="cut-method-select"
-          label="Harvest Calibration"
-          hint={CUT_METHOD_PRESETS[cutMethod].hint}
+          id="height-input"
+          label="Measured stubble depth (m, optional)"
+          hint="Leave blank to use detected crop default"
+          error={errors.height}
         >
-          <select
-            id="cut-method-select"
-            className="field__input"
-            value={cutMethod}
-            onChange={(e) => {
-              const next = e.target.value as HarvestCutMethod;
-              setCutMethod(next);
-              if (next !== 'field_measured') {
-                setHeight((CROP_METADATA[crop].stubbleDefault * CUT_METHOD_PRESETS[next].mult).toFixed(2));
-              }
-            }}
-          >
-            {(Object.keys(CUT_METHOD_PRESETS) as HarvestCutMethod[]).map((k) => (
-              <option key={k} value={k}>
-                {CUT_METHOD_PRESETS[k].label}
-              </option>
-            ))}
-          </select>
-        </FormField>
-
-        <FormField id="height-input" label="Stubble height (m)" error={errors.height}>
           <input
             id="height-input"
             type="number"
             className="field__input"
             value={height}
-            onChange={(e) => {
-              setHeight(e.target.value);
-              setCutMethod('field_measured');
-            }}
+            onChange={(e) => setHeight(e.target.value)}
+            placeholder="Auto by detected crop"
             min="0.01"
             max="5"
             step="0.01"
-            required
             aria-describedby={errors.height ? 'height-input-error' : undefined}
           />
         </FormField>
       </div>
 
-      {/* 5. Actions */}
+      {/* 4. Submit Action */}
       <div className="cluster">
         <Button type="submit" id="analyze-btn" size="lg" loading={loading} disabled={!file}>
-          {loading ? 'Processing Multi-Stage Pipeline…' : 'Run Biochar & Residue Analysis →'}
+          {loading ? 'Detecting Crop & Running Pipeline…' : 'Analyze Field Photo →'}
         </Button>
         {loading && onCancel && (
           <Button type="button" variant="outline" size="lg" onClick={onCancel}>
@@ -557,6 +438,14 @@ export const CaptureUploader: React.FC<CaptureUploaderProps> = ({ onSubmit, load
           </Button>
         )}
       </div>
+
+      <CameraCaptureModal
+        open={cameraOpen}
+        onClose={() => setCameraOpen(false)}
+        onCapture={(capturedFile) => {
+          void acceptFile(capturedFile);
+        }}
+      />
     </form>
   );
 };

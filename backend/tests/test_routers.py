@@ -1,5 +1,5 @@
 """
-test_routers.py - Tests for auth, biomass, economics, carbon, dashboard, chat, and extended crop types.
+test_routers.py - Tests for auth (farmer-only registration), biomass, carbon, dashboard, chat, and extended crop types.
 """
 from __future__ import annotations
 
@@ -77,7 +77,7 @@ def test_biomass_estimation_and_uncertainty_order():
     assert data["energy_content_gj"] > 0
 
 
-def test_economics_endpoint():
+def test_economics_endpoint_removed():
     res = client.post(
         "/api/economics",
         json={
@@ -88,11 +88,7 @@ def test_economics_endpoint():
             "batches_per_year": 12,
         },
     )
-    assert res.status_code == 200
-    data = res.json()
-    assert data["total_cost_per_batch_inr"] > 0
-    assert data["total_revenue_per_batch_inr"] > 0
-    assert data["revenue_low_inr"] < data["revenue_high_inr"]
+    assert res.status_code in (404, 405)
 
 
 def test_carbon_impact_math_positive_scaling():
@@ -129,16 +125,45 @@ def test_dashboard_and_paginated_analyses():
     assert pag["page"] == 1
 
 
-def test_chat_returns_cited_response():
+def test_chat_returns_cited_response_and_propagates_503(monkeypatch):
+    import app.routers.chat as chat_mod
+    from app.services.gemini_client import GeminiUnavailableError
+
+    captured_prompts = []
+
+    def _fake_chat_gen(contents, **kwargs):
+        captured_prompts.append(contents)
+        last_text = contents[-1].parts[0].text
+        return (f"Live tailored answer for: {last_text[:45]}", "gemini-3.8-flash")
+
+    monkeypatch.setattr(chat_mod, "generate_gemini_content", _fake_chat_gen)
     res = client.post(
         "/api/chat",
-        json={"message": "What does LCR above 1.4 mean for biochar nitrogen and legumes?"},
+        json={
+            "message": "What does LCR above 1.4 mean for biochar nitrogen and legumes?",
+            "history": [
+                {"role": "user", "content": "Hello"},
+                {"role": "assistant", "content": "Hi farmer!"},
+            ],
+            "analysis_context": {"crop": "wheat", "detected_crop_variety": "Wheat Straw", "lcr": 1.6},
+        },
     )
     assert res.status_code == 200
     data = res.json()
+    assert data["ai_generated"] is True
+    assert data["model_used"] == "gemini-3.8-flash"
     assert len(data["response"]) > 20
     assert isinstance(data["citations"], list)
     assert len(data["citations"]) >= 1
+    # History (2) + final turn (1) forwarded
+    assert len(captured_prompts[0]) == 3
+
+    def _fail_chat_gen(*args, **kwargs):
+        raise GeminiUnavailableError("simulated outage")
+
+    monkeypatch.setattr(chat_mod, "generate_gemini_content", _fail_chat_gen)
+    fail_res = client.post("/api/chat", json={"message": "Explain biochar temperature"})
+    assert fail_res.status_code == 503
 
 
 def test_analyze_extended_crop_types_and_exif_stripping():
@@ -284,21 +309,7 @@ def test_modeling_yield_simulator_optuna_and_quality():
     assert client.get("/api/quality").status_code == 200
 
 
-def test_economics_scenarios_and_fields_registry():
-    econ = client.post(
-        "/api/economics",
-        json={
-            "biochar_yield_kg": 250.0,
-            "feedstock_dry_kg": 1000.0,
-            "kiln_type": "retort",
-            "batches_per_year": 12,
-        },
-    )
-    assert econ.status_code == 200
-    eb = econ.json()
-    assert eb["break_even_price_inr_per_kg"] > 0
-    assert [s["name"] for s in eb["scenarios"]] == ["Conservative", "Expected", "Optimistic"]
-
+def test_fields_registry():
     # Fields registry create, aggregate, delete
     fld = client.post(
         "/api/fields",
@@ -343,13 +354,41 @@ def test_admin_rbac_research_metrics_csv_and_profile_update():
     assert patch.status_code == 200
     assert patch.json()["user"]["organization"] == "AgriBiochar Lab"
 
-    # Admin role succeeds
-    adm_email = f"adm_{uuid.uuid4().hex[:8]}@example.com"
-    a_reg = client.post("/api/auth/register", json={"email": adm_email, "password": "secret123", "name": "Admin A", "role": "admin"})
-    a_tok = a_reg.json()["access_token"]
+    # Public /api/auth/register enforces 'farmer' role even when 'admin' or 'researcher' is posted, and stores region
+    spoof_email = f"spoof_{uuid.uuid4().hex[:8]}@example.com"
+    spoof_reg = client.post(
+        "/api/auth/register",
+        json={"email": spoof_email, "password": "secret123", "name": "Spoof A", "region": "Karnataka", "role": "admin"},
+    )
+    assert spoof_reg.status_code == 200
+    assert spoof_reg.json()["user"]["role"] == "farmer"
+    assert spoof_reg.json()["user"]["region"] == "Karnataka"
+
+    # Single Admin account signs in cleanly and manages registered farmers
+    from app.routers.auth import ensure_admin_seed
+    ensure_admin_seed()
+    a_login = client.post("/api/admin/login", json={"email": "admin@agribiochar.local", "password": "Admin@12345"})
+    assert a_login.status_code == 200
+    a_tok = a_login.json()["access_token"]
     adm_res = client.get("/api/admin/overview", headers={"Authorization": f"Bearer {a_tok}"})
     assert adm_res.status_code == 200
     assert adm_res.json()["counts"]["users"] >= 2
+
+    # Admin Farmer management: list, update, export CSV, delete
+    f_list = client.get(f"/api/admin/farmers?search={spoof_email}", headers={"Authorization": f"Bearer {a_tok}"})
+    assert f_list.status_code == 200
+    assert len(f_list.json()["farmers"]) == 1
+    target_id = f_list.json()["farmers"][0]["id"]
+    upd = client.patch(
+        f"/api/admin/farmers/{target_id}",
+        headers={"Authorization": f"Bearer {a_tok}"},
+        json={"region": "Maharashtra", "is_active": False},
+    )
+    assert upd.status_code == 200
+    assert upd.json()["farmer"]["is_active"] is False
+    assert client.post("/api/auth/login-json", json={"email": spoof_email, "password": "secret123"}).status_code == 403
+    assert client.get("/api/admin/farmers/csv", headers={"Authorization": f"Bearer {a_tok}"}).status_code == 200
+    assert client.delete(f"/api/admin/farmers/{target_id}", headers={"Authorization": f"Bearer {a_tok}"}).status_code == 200
 
 
 def test_lab_ml_predict_biochar_and_spectral_research_metrics():

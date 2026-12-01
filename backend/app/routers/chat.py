@@ -1,35 +1,52 @@
 """
-chat.py - AI agricultural assistant with local documentation RAG + google-genai SDK.
+chat.py - Personal AgriBiochar Intelligence AI Assistant backed by live multi-turn Gemini.
+No static fallback masking: raises explicit HTTP 503 if all live Gemini models fail.
 """
 from __future__ import annotations
 
+import json
 import logging
 import re
-from functools import lru_cache
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, Literal, Optional
 
-from fastapi import APIRouter
-from pydantic import BaseModel
+from fastapi import APIRouter, HTTPException
+from google.genai import types
+from pydantic import BaseModel, Field
 
-from app.config import GEMINI_API_KEY, GEMINI_MODEL, ROOT_DIR
+from app.config import ROOT_DIR
+from app.services.gemini_client import GeminiUnavailableError, generate_gemini_content
 
-logger = logging.getLogger("chat")
-router = APIRouter(prefix="/api", tags=["Assistant"])
+logger = logging.getLogger("biochar.chat")
+router = APIRouter(prefix="/api", tags=["AI Assistant"])
 
-SYSTEM_PROMPT = """You are AgriBiochar AI, an agricultural decision-support assistant.
-Rely strictly on the provided retrieved documentation context and established biochar science.
-Clearly label all estimates vs. laboratory measurements. Never fabricate model accuracy, citations, or lab values."""
+SYSTEM_INSTRUCTION = """
+You are the personal AgriBiochar Intelligence AI Assistant built for Farmers and field operators using this web platform.
+
+STRICT SCOPE & ACCURACY RULES:
+1. Answer questions accurately using Agronomic / Biochar Science AND verified knowledge of THIS platform's live features.
+2. Never invent features, unmeasured lab numbers, hidden user credentials, or guaranteed financial/yield outcomes. When uncertain or asked about missing/unverified data, explicitly state: "I don't have verified information on that."
+3. Keep answers clear, concise, well-structured (short paragraphs or bullet lists), and practically helpful for a Farmer.
+4. Distinguish clearly between software estimates / screening proxies and verified soil/laboratory tests.
+
+VERIFIED PLATFORM CAPABILITIES (CURRENT LIVE ARCHITECTURE):
+- Farmer Accounts (/register, /login, /profile, /settings): Public account creation is exclusively for Farmers. Returning users are saved on-device for fast sign-in.
+- Field Analyzer (/analyze): Upload a photo or capture live via browser camera (desktop webcam & mobile camera). The pipeline automatically detects the crop variety and residue type (no manual crop selection or harvest calibration selector required), performs optional ID-1 card perspective calibration, segments residue coverage (viewable cleanly in Split-Slider or 3-Pane view), synthesizes 31-band spectral proxies (MC and LCR), calculates Monte Carlo slow-pyrolysis biochar yield ranges, generates an image-grounded AI Advisory, and exports PDF reports.
+- Specialized Modules: Residue Classification (/classification), Residue Object Detection (/detection), Field Segmentation (/segmentation), Lab-trained Biochar Yield Predictor (/predictor), Pyrolysis Simulator (/simulator), Parameter Optimizer (/optimizer), Biomass Estimator (/biomass), Carbon Impact Calculator (/carbon), Field Soil/Residue Quality (/quality), Field Registry & Map (/map), History & Dashboard (/history, /dashboard), Reports (/reports).
+- Platform Guardrails: If estimated Lignin-to-Cellulose Ratio (LCR) exceeds 1.4, nitrogen immobilization risk is flagged and nitrogen-fixing legumes (e.g. chickpea, lentil, mungbean, soybean) are recommended for follow-on rotation.
+- Explicitly note: This platform does NOT include an Economics ROI page, does NOT offer Researcher/Admin public registration, and does NOT use a Harvest Calibration dropdown.
+""".strip()
 
 
-class ChatMessage(BaseModel):
-    role: str
-    content: str
+class ChatTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(..., min_length=1, max_length=4000)
 
 
 class ChatRequest(BaseModel):
-    message: str
-    history: Optional[List[ChatMessage]] = None
+    message: str = Field(..., min_length=1, max_length=2000)
+    history: list[ChatTurn] = Field(default_factory=list)
+    analysis_context: Optional[dict[str, Any]] = None
 
 
 class Citation(BaseModel):
@@ -40,11 +57,11 @@ class Citation(BaseModel):
 
 class ChatResponse(BaseModel):
     response: str
-    ai_generated: bool = False
-    citations: List[Citation] = []
+    ai_generated: bool = True
+    model_used: str = ""
+    citations: list[Citation] = Field(default_factory=list)
 
 
-@lru_cache(maxsize=1)
 def _load_doc_chunks() -> list[dict[str, str]]:
     """Index markdown sections from docs/ for lightweight local RAG."""
     docs_dir = ROOT_DIR.parent / "docs"
@@ -97,60 +114,52 @@ def _retrieve_citations(query: str, top_k: int = 3) -> list[Citation]:
     ]
 
 
-def _fallback(text: str, citations: list[Citation]) -> str:
-    t = text.lower()
-    if "biochar" in t and ("make" in t or "produce" in t or "production" in t or "what is" in t):
-        base = "Biochar is carbon-rich material produced by heating biomass under low-oxygen conditions (pyrolysis, ~400–650 °C). In this platform, yield is estimated via dry mass, moisture, LCR, kiln scenario, and Monte Carlo uncertainty."
-    elif "rice" in t:
-        base = "Rice straw carries a screening RPR near ~1.4 with elevated silica/ash; rice husk has a ~0.23 RPR and lower harvest moisture. Exact yields depend on pyrolysis temperature and kiln efficiency."
-    elif "wheat" in t:
-        base = "Wheat straw uses an IPCC/FAO screening RPR near ~1.3 and ~65 kg/m³ loose bulk density in the estimation pipeline."
-    elif "carbon" in t or "co2" in t or "climate" in t:
-        base = "Pyrolysis can reduce open-burning emissions (CO₂e, PM2.5, black carbon) while sequestering stable biochar carbon. Carbon outputs shown here are screening calculations, not certified MRV credits."
-    elif "lcr" in t or "lignin" in t or "legume" in t:
-        base = "When Lignin-to-Cellulose Ratio (LCR) exceeds 1.4, soil microbial nitrogen immobilisation risk rises; the advisory rule deterministically flags nitrogen-fixing legume rotation."
-    else:
-        base = "I can help explain biochar pyrolysis, crop residue RPR estimates, spectral proxies (680 nm & 970 nm interp.), carbon screening, and limitations in the platform documentation."
-
-    if citations:
-        refs = ", ".join(f"{c.source} ({c.section})" for c in citations)
-        return f"{base}\n\nReferences: {refs}"
-    return base
-
-
-@router.post("/chat", response_model=ChatResponse)
+@router.post("/chat", response_model=ChatResponse, summary="AgriBiochar Live AI Assistant")
 async def chat(req: ChatRequest):
-    citations = _retrieve_citations(req.message)
-    if not GEMINI_API_KEY:
-        return ChatResponse(response=_fallback(req.message, citations), ai_generated=False, citations=citations)
+    citations = _retrieve_citations(req.message, top_k=3)
 
-    context_block = "\n".join(
-        f"[{c.source} § {c.section}]: {c.snippet}" for c in citations
-    )
-    history_block = "\n".join(
-        f"{m.role}: {m.content}" for m in (req.history or [])[-6:]
-    )
-    prompt = (
-        f"{SYSTEM_PROMPT}\n\n"
-        f"Retrieved Context:\n{context_block or 'None matched'}\n\n"
-        f"Recent History:\n{history_block or 'None'}\n\n"
-        f"User Question: {req.message}"
+    # Build multi-turn Gemini Content messages (last 14 turns)
+    contents: list[types.Content] = []
+    for turn in req.history[-14:]:
+        role = "model" if turn.role == "assistant" else "user"
+        text = turn.content.strip()
+        if text:
+            contents.append(types.Content(role=role, parts=[types.Part.from_text(text=text)]))
+
+    current_parts: list[str] = []
+    if req.analysis_context:
+        ctx_json = json.dumps(req.analysis_context, ensure_ascii=False, indent=2)
+        current_parts.append(
+            f"[ACTIVE FIELD ANALYSIS CONTEXT FOR THIS FARMER]\n{ctx_json[:2000]}"
+        )
+    if citations:
+        excerpts = "\n".join(f"- [{c.source} | {c.section}]: {c.snippet}" for c in citations)
+        current_parts.append(f"[PLATFORM DOCUMENTATION EXCERPTS]\n{excerpts}")
+
+    current_parts.append(f"Farmer Question: {req.message.strip()}")
+    contents.append(
+        types.Content(
+            role="user",
+            parts=[types.Part.from_text(text="\n\n".join(current_parts))],
+        )
     )
 
     try:
-        from google import genai
-        from google.genai import types
-
-        client = genai.Client(api_key=GEMINI_API_KEY, http_options=types.HttpOptions(timeout=10000))
-        response = client.models.generate_content(
-            model=GEMINI_MODEL,
-            contents=prompt,
-            config=types.GenerateContentConfig(temperature=0.2),
+        reply_text, model_used = generate_gemini_content(
+            contents,
+            temperature=0.25,
+            system_instruction=SYSTEM_INSTRUCTION,
+            timeout_ms=25000,
         )
-        text = (response.text or "").strip()
-        if text:
-            return ChatResponse(response=text, ai_generated=True, citations=citations)
-    except Exception as exc:
-        logger.warning("Gemini chat fallback triggered: %s", exc)
-
-    return ChatResponse(response=_fallback(req.message, citations), ai_generated=False, citations=citations)
+        return ChatResponse(
+            response=reply_text,
+            ai_generated=True,
+            model_used=model_used,
+            citations=citations,
+        )
+    except GeminiUnavailableError as exc:
+        logger.error("AI Assistant upstream failure: %s", exc)
+        raise HTTPException(
+            status_code=503,
+            detail=f"AI Assistant could not reach live Gemini models right now. Please try again. ({exc})",
+        ) from exc

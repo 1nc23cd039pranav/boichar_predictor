@@ -1,5 +1,5 @@
 /**
- * AdvisoryCard.tsx - Crop rotation advisory, C:N guardrails & dynamic impact view.
+ * AdvisoryCard.tsx - Dynamic per-image crop advisory, tailored farmer guidance & C:N guardrails.
  */
 import React, { useState } from 'react';
 import type { AdvisoryResult, PyrolysisResult } from '../types/analysis';
@@ -11,21 +11,48 @@ export interface AdvisoryCardProps {
   advisory: AdvisoryResult;
   highCnFlag: boolean;
   pyrolysis?: PyrolysisResult;
+  detectedVariety?: string;
 }
 
 type AdvisoryTab = 'roadmap' | 'details' | 'carbon';
 
 const ADVISORY_TABS: TabItem<AdvisoryTab>[] = [
-  { id: 'roadmap', label: 'Transition Roadmap' },
-  { id: 'details', label: 'Advisory Details' },
+  { id: 'roadmap', label: 'Tailored Action Plan' },
+  { id: 'details', label: 'Rotation & Soil Details' },
   { id: 'carbon', label: 'Estimated Offsets & Carbon' },
 ];
 
-export const AdvisoryCard: React.FC<AdvisoryCardProps> = ({ advisory, highCnFlag, pyrolysis }) => {
+export const AdvisoryCard: React.FC<AdvisoryCardProps> = ({
+  advisory,
+  highCnFlag,
+  pyrolysis,
+  detectedVariety,
+}) => {
   const [activeTab, setActiveTab] = useState<AdvisoryTab>('roadmap');
 
+  const tailoredCards: Array<{ label: string; value: string }> = [
+    {
+      label: 'Crop-Specific Residue Handling',
+      value: advisory.crop_handling || advisory.reasoning,
+    },
+    {
+      label: 'Recommended Pyrolysis Approach',
+      value:
+        advisory.pyrolysis_approach ||
+        `Controlled slow pyrolysis (~${pyrolysis ? pyrolysis.temperature_c.toFixed(0) : 500} °C) matching residue moisture.`,
+    },
+    {
+      label: 'Soil Application Guidance',
+      value: advisory.soil_application || advisory.fertilizer_plan,
+    },
+    {
+      label: 'Key Risks & Cautions',
+      value: advisory.key_risks || advisory.caveats,
+    },
+  ];
+
   const rows: Array<{ label: string; value: string }> = [
-    { label: 'Recommended crop', value: advisory.recommended_crop },
+    { label: 'Recommended follow-on crop', value: advisory.recommended_crop },
     { label: 'Agronomic reasoning', value: advisory.reasoning },
     { label: 'Fertiliser plan', value: advisory.fertilizer_plan },
     { label: 'Soil impact', value: advisory.soil_impact },
@@ -36,7 +63,9 @@ export const AdvisoryCard: React.FC<AdvisoryCardProps> = ({ advisory, highCnFlag
     {
       step: 'Phase 1',
       title: 'Residue Pyrolysis',
-      desc: `Convert collected residue via slow pyrolysis (${pyrolysis ? `${pyrolysis.temperature_c.toFixed(0)} °C` : '450–550 °C'}).`,
+      desc: `Convert collected ${detectedVariety || 'residue'} via slow pyrolysis (${
+        pyrolysis ? `${pyrolysis.temperature_c.toFixed(0)} °C` : '450–550 °C'
+      }).`,
       status: 'Stage 1',
     },
     {
@@ -65,16 +94,18 @@ export const AdvisoryCard: React.FC<AdvisoryCardProps> = ({ advisory, highCnFlag
     <div className="advisory-card">
       <div className="advisory-card__header">
         <div>
-          <h3 className="advisory-card__title">Agronomic Advisory & Transition Roadmap</h3>
+          <h3 className="advisory-card__title">
+            AI Agronomic Advisory {detectedVariety ? `— ${detectedVariety}` : ''}
+          </h3>
           <p className="text-xs text-secondary">
-            Decision-support crop sequencing, C:N guardrails, and illustrative nutrient estimates
+            Per-image crop handling, pyrolysis guidance, soil application, C:N guardrails &amp; carbon offsets
           </p>
         </div>
         <div className="cluster">
           {advisory.ai_generated ? (
-            <Badge variant="success">AI Advisory</Badge>
+            <Badge variant="success">{advisory.fallback_label || 'Live AI Advisory'}</Badge>
           ) : (
-            <Badge variant="warning">Template Fallback</Badge>
+            <Badge variant="warning">Live AI Unavailable</Badge>
           )}
           <Badge variant="simulated">Decision support only</Badge>
         </div>
@@ -83,14 +114,31 @@ export const AdvisoryCard: React.FC<AdvisoryCardProps> = ({ advisory, highCnFlag
       <div className="advisory-card__body stack stack--4">
         <Tabs items={ADVISORY_TABS} activeId={activeTab} onChange={setActiveTab} ariaLabel="Advisory views" />
 
-        {!advisory.ai_generated && advisory.fallback_label && (
-          <Alert variant="info">{advisory.fallback_label}</Alert>
+        {!advisory.ai_generated && (
+          <Alert variant="warning" title="Live Gemini AI Advisory Temporarily Unavailable">
+            {advisory.advisory_error
+              ? `${advisory.advisory_error} Showing a deterministic metric-specific screening summary for this photo.`
+              : advisory.fallback_label || 'Live Gemini AI was unreachable for this run.'}
+          </Alert>
         )}
 
         {highCnFlag && (
           <div className="cn-flag" role="status">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+            <svg
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              aria-hidden="true"
+              style={{ flexShrink: 0, marginTop: 2 }}
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
+              />
             </svg>
             <div>
               <strong className="text-sm">High C:N Ratio Alert (LCR &gt; 1.40)</strong>
@@ -103,7 +151,16 @@ export const AdvisoryCard: React.FC<AdvisoryCardProps> = ({ advisory, highCnFlag
         )}
 
         {activeTab === 'roadmap' && (
-          <div>
+          <div className="stack stack--4">
+            <div className="advisory-details-grid">
+              {tailoredCards.map(({ label, value }) => (
+                <div key={label} className="advisory-detail-box">
+                  <div className="advisory-detail-box__label">{label}</div>
+                  <div className="advisory-detail-box__value">{value}</div>
+                </div>
+              ))}
+            </div>
+
             <div className="roadmap-grid">
               {rotationSteps.map((step) => (
                 <div key={step.step} className="roadmap-card">

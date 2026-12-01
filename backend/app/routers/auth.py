@@ -76,6 +76,8 @@ def _user_to_dict(u: User) -> dict:
         "role": u.role,
         "organization": u.organization,
         "region": u.region,
+        "preferred_crop": getattr(u, "preferred_crop", None),
+        "is_active": bool(getattr(u, "is_active", True) if getattr(u, "is_active", True) is not None else True),
         "created_at": u.created_at,
     }
 
@@ -83,6 +85,40 @@ def _user_to_dict(u: User) -> dict:
 def initialize_users_table() -> None:
     """Ensure the unified ORM users table and columns exist."""
     init_db()
+
+
+def ensure_admin_seed() -> None:
+    """Enforce strictly ONE platform administrator account for /admin sign-in."""
+    initialize_users_table()
+    admin_email = os.getenv("ADMIN_EMAIL", "admin@agribiochar.local").strip().lower()
+    admin_password = os.getenv("ADMIN_PASSWORD", "Admin@12345").strip()
+    if not admin_email or not admin_password:
+        return
+    with SessionLocal() as db:
+        # Enforce single-admin invariant: demote any extra admin accounts to farmer
+        extra_admins = db.query(User).filter(User.role == "admin", User.email != admin_email).all()
+        for extra in extra_admins:
+            extra.role = "farmer"
+
+        existing = db.query(User).filter(User.email == admin_email).first()
+        if existing:
+            existing.role = "admin"
+            existing.is_active = True
+            db.commit()
+            return
+
+        db.add(
+            User(
+                email=admin_email,
+                password_hash=_hash_password(admin_password),
+                name="Platform Administrator",
+                role="admin",
+                organization="AgriBiochar Operations",
+                is_active=True,
+                created_at=datetime.now(timezone.utc).isoformat(),
+            )
+        )
+        db.commit()
 
 
 def get_user_by_email(email: str) -> Optional[dict]:
@@ -93,16 +129,33 @@ def get_user_by_email(email: str) -> Optional[dict]:
         return _user_to_dict(u) if u else None
 
 
-def create_user(email: str, password: str, name: str, role: str = "farmer") -> dict:
+def create_user(
+    email: str,
+    password: str,
+    name: str,
+    role: str = "farmer",
+    region: Optional[str] = None,
+) -> dict:
     initialize_users_table()
+    if role == "admin":
+        with SessionLocal() as db:
+            existing_admin = db.query(User).filter(User.role == "admin").first()
+            if existing_admin and existing_admin.email != email.lower().strip():
+                raise HTTPException(
+                    status_code=403,
+                    detail="Only a single administrator account is permitted for this platform.",
+                )
     hashed = _hash_password(password)
     clean_email = email.lower().strip()
+    clean_region = region.strip() if region and region.strip() else None
     with SessionLocal() as db:
         u = User(
             email=clean_email,
             password_hash=hashed,
             name=name.strip(),
             role=role,
+            region=clean_region,
+            is_active=True,
             created_at=datetime.now(timezone.utc).isoformat(),
         )
         db.add(u)
@@ -129,7 +182,8 @@ class RegisterRequest(BaseModel):
     email: str = Field(..., min_length=3, description="User email")
     password: str = Field(..., min_length=6, description="Password (min 6 chars)")
     name: str = Field(..., min_length=1, description="Display name")
-    role: str = Field("farmer", description="User role: farmer | researcher | admin")
+    region: Optional[str] = Field(None, max_length=120, description="Farmer region or state")
+    role: str = Field("farmer", description="Registration role (enforced as farmer)")
 
 
 class LoginJsonRequest(BaseModel):
@@ -146,6 +200,7 @@ class ProfileUpdateRequest(BaseModel):
     name: Optional[str] = Field(None, min_length=1, max_length=120)
     organization: Optional[str] = Field(None, max_length=180)
     region: Optional[str] = Field(None, max_length=120)
+    preferred_crop: Optional[str] = Field(None, max_length=64)
 
 
 class LoginResponse(BaseModel):
@@ -163,7 +218,10 @@ async def get_current_user(token: Optional[str] = Depends(oauth2_scheme)) -> Opt
     email = payload.get("sub")
     if not email:
         return None
-    return get_user_by_email(email)
+    user = get_user_by_email(email)
+    if not user or not user.get("is_active", True):
+        return None
+    return user
 
 
 async def require_current_user(token: Optional[str] = Depends(oauth2_scheme)) -> dict:
@@ -185,6 +243,8 @@ def _public_user(user: dict) -> dict:
         "role": user["role"],
         "organization": user.get("organization"),
         "region": user.get("region"),
+        "preferred_crop": user.get("preferred_crop"),
+        "is_active": bool(user.get("is_active", True)),
         "created_at": user["created_at"],
     }
 
@@ -193,9 +253,9 @@ def _public_user(user: dict) -> dict:
 async def register(body: RegisterRequest):
     if get_user_by_email(body.email):
         raise HTTPException(status_code=400, detail="Email already registered")
-    allowed_roles = {"farmer", "researcher", "admin"}
-    role = body.role if body.role in allowed_roles else "farmer"
-    user = create_user(body.email, body.password, body.name, role)
+    # Public registration is strictly restricted to Farmers
+    role = "farmer"
+    user = create_user(body.email, body.password, body.name, role, region=body.region)
     token = create_access_token({"sub": user["email"], "role": user["role"], "uid": user["id"]})
     return {"access_token": token, "user": _public_user(user)}
 
@@ -205,6 +265,8 @@ async def login(form: OAuth2PasswordRequestForm = Depends()):
     user = get_user_by_email(form.username)
     if not user or not _verify_password(form.password, user["password_hash"]):
         raise HTTPException(status_code=401, detail="Invalid email or password")
+    if not user.get("is_active", True):
+        raise HTTPException(status_code=403, detail="This account has been deactivated by an administrator.")
     token = create_access_token({"sub": user["email"], "role": user["role"], "uid": user["id"]})
     return {"access_token": token, "user": _public_user(user)}
 
@@ -215,6 +277,8 @@ async def login_json(body: LoginJsonRequest):
     user = get_user_by_email(body.email)
     if not user or not _verify_password(body.password, user["password_hash"]):
         raise HTTPException(status_code=401, detail="Invalid email or password")
+    if not user.get("is_active", True):
+        raise HTTPException(status_code=403, detail="This account has been deactivated by an administrator.")
     token = create_access_token({"sub": user["email"], "role": user["role"], "uid": user["id"]})
     return {"access_token": token, "user": _public_user(user)}
 
@@ -249,6 +313,8 @@ async def update_profile(body: ProfileUpdateRequest, user: dict = Depends(requir
             u.organization = body.organization.strip() or None
         if body.region is not None:
             u.region = body.region.strip() or None
+        if body.preferred_crop is not None:
+            u.preferred_crop = body.preferred_crop.strip() or None
         db.commit()
         db.refresh(u)
         return {"status": "ok", "user": _public_user(_user_to_dict(u))}

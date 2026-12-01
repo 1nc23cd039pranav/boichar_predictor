@@ -2,7 +2,6 @@
  * ImageViewer.tsx - Interactive accessible image comparison & 3-pane inspector.
  */
 import React, { useRef, useState, useCallback, useEffect } from 'react';
-import type { DetectionBox } from '../types/analysis';
 import { Tabs, type TabItem } from './ui/Tabs';
 import { Alert } from './ui/Alert';
 
@@ -11,7 +10,6 @@ export interface ImageViewerProps {
   warpedB64: string | null;
   overlayB64: string | null;
   cardDetected: boolean;
-  detections?: DetectionBox[];
 }
 
 type ViewMode = 'split' | 'grid';
@@ -26,12 +24,10 @@ export const ImageViewer: React.FC<ImageViewerProps> = ({
   warpedB64,
   overlayB64,
   cardDetected,
-  detections = [],
 }) => {
   const [viewMode, setViewMode] = useState<ViewMode>('split');
   const [splitPos, setSplitPos] = useState<number>(50);
   const [overlayOpacity, setOverlayOpacity] = useState<number>(0.85);
-  const [showDetections, setShowDetections] = useState<boolean>(detections.length > 0);
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -112,17 +108,6 @@ export const ImageViewer: React.FC<ImageViewerProps> = ({
             {Math.round(overlayOpacity * 100)}%
           </span>
         </div>
-
-        {detections.length > 0 && (
-          <label className="toggle-label">
-            <input
-              type="checkbox"
-              checked={showDetections}
-              onChange={(e) => setShowDetections(e.target.checked)}
-            />
-            <span>YOLO Boxes ({detections.length})</span>
-          </label>
-        )}
       </div>
 
       {viewMode === 'split' && (
@@ -153,26 +138,6 @@ export const ImageViewer: React.FC<ImageViewerProps> = ({
                   style={{ opacity: overlayOpacity }}
                 />
               </div>
-            )}
-
-            {showDetections && detections.length > 0 && (
-              <svg className="bbox-stage__svg" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-label="YOLO bounding boxes">
-                {detections.map((box, idx) => {
-                  const [x1, y1, x2, y2] = box.bbox_norm;
-                  return (
-                    <rect
-                      key={`${box.class_name}-${idx}`}
-                      x={x1 * 1000}
-                      y={y1 * 1000}
-                      width={Math.max(4, (x2 - x1) * 1000)}
-                      height={Math.max(4, (y2 - y1) * 1000)}
-                      fill="rgba(47, 98, 64, 0.08)"
-                      stroke="#22c55e"
-                      strokeWidth="3.5"
-                    />
-                  );
-                })}
-              </svg>
             )}
 
             <div

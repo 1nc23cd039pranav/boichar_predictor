@@ -95,7 +95,6 @@ export interface PyrolysisResult {
   high_cn_flag:       boolean;
   r2_synthetic:       number | null;
   uncertainty_note:   string;
-  cut_method?:        string;
   height_rel_uncertainty?: number;
   temperature_c: number;
   kiln_type: KilnType;
@@ -114,19 +113,31 @@ export interface PyrolysisResult {
 
 export interface AdvisoryResult {
   recommended_crop:      string;
+  crop_handling?:        string;
+  pyrolysis_approach?:   string;
+  soil_application?:     string;
+  key_risks?:            string;
   reasoning:             string;
   fertilizer_plan:       string;
   soil_impact:           string;
   caveats:               string;
   ai_generated:          boolean;
   fallback_label:        string | null;
+  advisory_error?:       string | null;
   decision_support_note: string;
 }
 
 export interface AnalysisResponse {
-  mode:                RunMode;
-  crop:                CropType;
-  area_m2:             number;
+  mode:                   RunMode;
+  crop:                   CropType;
+  detected_crop_variety:  string;
+  residue_type:           string;
+  detection_confidence:   number;
+  detection_source:       string;
+  is_crop_image:          boolean;
+  visual_condition:       string;
+  non_crop_warning?:      string | null;
+  area_m2:                number;
   stubble_height_m:    number;
   calibration:         CalibrationResult;
   image_quality:       ImageQualityResult;

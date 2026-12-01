@@ -93,6 +93,28 @@ def test_analyze_invalid_crop():
     assert response.status_code == 422
 
 
+def test_analyze_auto_crop_detection_without_crop_param():
+    img = Image.new("RGB", (96, 96), color=(190, 165, 110))
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG")
+    buf.seek(0)
+
+    response = client.post(
+        "/api/analyze",
+        data={"area_m2": 2.0},
+        files={"image": ("field.jpg", buf, "image/jpeg")},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert "detected_crop_variety" in body
+    assert "residue_type" in body
+    assert "detection_confidence" in body
+    assert "crop_handling" in body["advisory"]
+    assert "pyrolysis_approach" in body["advisory"]
+    assert "soil_application" in body["advisory"]
+    assert "key_risks" in body["advisory"]
+
+
 def test_report_generation():
     # First get an analysis result
     img = Image.new("RGB", (80, 80), color=(150, 130, 90))
