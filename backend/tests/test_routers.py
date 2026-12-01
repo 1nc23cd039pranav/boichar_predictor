@@ -350,3 +350,33 @@ def test_admin_rbac_research_metrics_csv_and_profile_update():
     adm_res = client.get("/api/admin/overview", headers={"Authorization": f"Bearer {a_tok}"})
     assert adm_res.status_code == 200
     assert adm_res.json()["counts"]["users"] >= 2
+
+
+def test_lab_ml_predict_biochar_and_spectral_research_metrics():
+    rm = client.get("/api/research/metrics")
+    assert rm.status_code == 200
+    data = rm.json()
+    assert "spectral" in data
+    assert data["biochar_regression"]["status"] == "evaluated_on_lab_dataset"
+    assert data["biochar_regression"]["n_rows"] >= 1000
+
+    pred = client.post(
+        "/api/predict-biochar",
+        json={
+            "feedstock_type": "wheat_straw",
+            "dry_mass_kg": 1000.0,
+            "moisture_pct": 12.0,
+            "ash_pct": 6.5,
+            "volatile_matter_pct": 74.0,
+            "fixed_carbon_pct": 17.0,
+            "carbon_pct": 45.0,
+            "temperature_c": 500.0,
+            "residence_time_min": 60.0,
+            "heating_rate_c_min": 10.0,
+        },
+    )
+    assert pred.status_code == 200
+    body = pred.json()
+    assert body["source_type"] == "ml_predicted"
+    assert body["lab_ml_ready"] is True
+    assert len(body["feature_attributions"]) >= 4

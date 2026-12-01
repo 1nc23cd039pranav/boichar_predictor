@@ -159,6 +159,29 @@ class TestPyrolysis:
                                area_m2=10000.0, height_m=2.0)
         assert result.p_offset_pct <= P_OFFSET_CAP_PCT
 
+    def test_stoichiometric_crop_specific_offsets(self):
+        from app.services.pyrolysis import compute_yield
+        rice = compute_yield(crop="rice", scr=0.4, mc=0.2, lcr=1.1, area_m2=10.0, height_m=0.10)
+        husk = compute_yield(crop="rice_husk", scr=0.4, mc=0.2, lcr=1.1, area_m2=10.0, height_m=0.10)
+        assert rice.n_offset_pct > 0 and rice.p_offset_pct > 0
+        # Rice straw has higher residual N/P mass fraction than rice husk at equal yield
+        assert rice.n_offset_pct != husk.n_offset_pct
+
+    def test_harvest_cut_method_reduces_uncertainty(self):
+        from app.services.pyrolysis import compute_yield
+        uncal = compute_yield(crop="wheat", scr=0.5, mc=0.2, lcr=1.1, height_m=0.08, cut_method="default")
+        measured = compute_yield(crop="wheat", scr=0.5, mc=0.2, lcr=1.1, height_m=0.08, cut_method="field_measured")
+        assert uncal.height_rel_uncertainty == pytest.approx(0.20)
+        assert measured.height_rel_uncertainty == pytest.approx(0.05)
+        assert (measured.biochar_yield.high - measured.biochar_yield.low) < (uncal.biochar_yield.high - uncal.biochar_yield.low)
+
+    def test_cubic_spline_water_interpolation_bounds(self):
+        from app.services.spectral_gan import _estimate_mc_lcr
+        spec = np.linspace(0.05, 0.85, 31)
+        mc, lcr = _estimate_mc_lcr(spec)
+        assert 0.05 <= mc <= 0.80
+        assert 0.3 <= lcr <= 3.0
+
 
 # ---------------------------------------------------------------------------
 # Gemini advisory tests (mocked)

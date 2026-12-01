@@ -9,6 +9,7 @@ import { LoginPage } from '../pages/LoginPage';
 import { YieldPredictorPage } from '../pages/YieldPredictorPage';
 import { ClassificationPage } from '../pages/ClassificationPage';
 import { SimulatorPage } from '../pages/SimulatorPage';
+import { CaptureUploader } from '../components/CaptureUploader';
 
 function wrap(ui: ReactNode) {
   return (
@@ -72,5 +73,13 @@ describe('AgriBiochar Intelligence Core UI', () => {
     fireEvent.click(accountBtn);
     expect((screen.getByLabelText(/Email address/i) as HTMLInputElement).value).toBe('asha@example.com');
     localStorage.removeItem('agri_saved_accounts');
+  });
+
+  it('renders Harvest Calibration selector in CaptureUploader to constrain stubble height uncertainty', () => {
+    render(wrap(<CaptureUploader onSubmit={vi.fn()} loading={false} />));
+    const sel = screen.getByLabelText(/Harvest Calibration/i) as HTMLSelectElement;
+    expect(sel).toBeInTheDocument();
+    fireEvent.change(sel, { target: { value: 'combine_high_cut' } });
+    expect((screen.getByLabelText(/Stubble height/i) as HTMLInputElement).value).toBe('0.12');
   });
 });
