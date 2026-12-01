@@ -1,0 +1,63 @@
+{
+  "status": "evaluated_on_lab_dataset",
+  "trained": true,
+  "dataset": "C:\\Users\\kanav\\Downloads\\boichar_predictor\\backend\\data\\lab\\biochar_experiments.csv",
+  "dataset_doi": "10.5281/zenodo.13645157",
+  "n_rows": 1542,
+  "distinct_feedstocks": 66,
+  "cv_strategy": "GroupKFold(feedstock_type) + 5-Fold KFold",
+  "selected_model": "xgboost",
+  "metrics": {
+    "linear_regression": {
+      "mae": 5.1397,
+      "rmse": 7.4757,
+      "r2": 0.5958
+    },
+    "random_forest": {
+      "mae": 3.2257,
+      "rmse": 5.2501,
+      "r2": 0.8007
+    },
+    "xgboost": {
+      "mae": 2.7171,
+      "rmse": 4.3873,
+      "r2": 0.8608
+    }
+  },
+  "group_kfold_metrics": {
+    "linear_regression": {
+      "mae": 6.3507,
+      "rmse": 8.9778,
+      "r2": 0.4171
+    },
+    "random_forest": {
+      "mae": 5.7184,
+      "rmse": 7.7693,
+      "r2": 0.5634
+    },
+    "xgboost": {
+      "mae": 5.681,
+      "rmse": 7.7286,
+      "r2": 0.568
+    }
+  },
+  "crop_residue_subset": {
+    "n_rows": 450,
+    "mae": 2.5598,
+    "rmse": 4.1362,
+    "r2": 0.889
+  },
+  "shap_global_importance": {
+    "temperature_c": 6.6319,
+    "feedstock_type_milk_thistle_seeds": 5.4926,
+    "residence_time_min": 3.4784,
+    "feedstock_type_lignin": 2.9835,
+    "feedstock_type_tomato_peel": 2.2952,
+    "ash_pct": 2.2682,
+    "feedstock_type_tea_waste": 2.0871,
+    "heating_rate_c_min": 1.6255,
+    "feedstock_type_cotton_stalk": 1.5147,
+    "fixed_carbon_pct": 1.3096
+  },
+  "trained_at": "2026-11-26T19:28:06.515706+00:00"
+}

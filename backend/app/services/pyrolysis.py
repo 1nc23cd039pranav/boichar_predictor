@@ -26,11 +26,13 @@ import numpy as np
 
 from app.config import (
     ALPHA, BETA, BULK_DENSITY, DEFAULT_AREA_M2, DEFAULT_HEIGHT_M,
-    HEIGHT_DEFAULTS, LCR_THRESHOLD,
+    HEIGHT_DEFAULTS, HARVEST_CUT_METHODS, LCR_THRESHOLD,
     MC_SAMPLES, MC_SEED,
     HEIGHT_REL_UNCERTAINTY, MC_REL_UNCERTAINTY, LCR_REL_UNCERTAINTY,
     N_OFFSET_CAP_PCT, P_OFFSET_CAP_PCT, OFFSET_PCT_FACTOR,
-    OMEGA, PSI,
+    BIOCHAR_N_MASS_FRAC, BIOCHAR_P_MASS_FRAC,
+    N_PLANT_AVAIL_EFFICIENCY, P_PLANT_AVAIL_EFFICIENCY,
+    REGIONAL_N_DEMAND_KG_PER_M2, REGIONAL_P_DEMAND_KG_PER_M2,
     BIOCHAR_CARBON_FRACTION, STABLE_CARBON_FRACTION, BURNING_CO2E_PER_DRY_KG,
     BURNING_PM25_G_PER_DRY_KG, BURNING_BLACK_CARBON_G_PER_DRY_KG,
     PROCESS_EMISSIONS_KG_CO2E_PER_BIOCHAR_KG,
@@ -67,6 +69,8 @@ class PyrolysisOutput:
     carbon_income: YieldRange
     process_emissions_kg_co2e: float
     soil_dose_kg_per_acre: float
+    cut_method: str = "default"
+    height_rel_uncertainty: float = HEIGHT_REL_UNCERTAINTY
 
 
 # ---------------------------------------------------------------------------
@@ -91,15 +95,36 @@ def _yield_formula(
     return v_biomass, m_dry, y_biochar
 
 
-def _offset(y_biochar_kg: float) -> tuple[float, float]:
+def _offset(
+    y_biochar_kg: float,
+    crop: str = "wheat",
+    area_m2: float = DEFAULT_AREA_M2,
+) -> tuple[float, float]:
     """
-    Compute N and P offsets (%).
-    N_offset% = omega * ln(Y + 1) * 100,  capped
-    P_offset% = psi   * Y * 100,          capped
+    Stoichiometric N and P fertilizer offset (% of seasonal cereal basal demand):
+      N_avail = Y_biochar * f_N(crop) * eta_N
+      P_avail = Y_biochar * f_P(crop) * eta_P
+      Offset% = 100 * Nutrient_avail / (Regional_Demand_kg_m2 * A_field), capped.
+    Includes a bounded CEC / leaching-reduction factor at moderate doses.
     """
-    n_pct = min(OMEGA * math.log(y_biochar_kg + 1.0) * OFFSET_PCT_FACTOR, N_OFFSET_CAP_PCT)
-    p_pct = min(PSI   * y_biochar_kg              * OFFSET_PCT_FACTOR, P_OFFSET_CAP_PCT)
-    return n_pct, p_pct
+    if y_biochar_kg <= 0.0 or area_m2 <= 0.0:
+        return 0.0, 0.0
+    crop_key = crop.lower()
+    f_n = BIOCHAR_N_MASS_FRAC.get(crop_key, BIOCHAR_N_MASS_FRAC["unknown"])
+    f_p = BIOCHAR_P_MASS_FRAC.get(crop_key, BIOCHAR_P_MASS_FRAC["unknown"])
+
+    dose_kg_m2 = y_biochar_kg / area_m2
+    retention_synergy = 1.0 + 0.12 * math.log1p(dose_kg_m2)
+
+    n_pct = min(
+        (dose_kg_m2 * f_n * N_PLANT_AVAIL_EFFICIENCY * retention_synergy / REGIONAL_N_DEMAND_KG_PER_M2) * OFFSET_PCT_FACTOR,
+        N_OFFSET_CAP_PCT,
+    )
+    p_pct = min(
+        (dose_kg_m2 * f_p * P_PLANT_AVAIL_EFFICIENCY / REGIONAL_P_DEMAND_KG_PER_M2) * OFFSET_PCT_FACTOR,
+        P_OFFSET_CAP_PCT,
+    )
+    return float(n_pct), float(p_pct)
 
 
 # ---------------------------------------------------------------------------
@@ -118,6 +143,7 @@ def compute_yield(
     residue_density_kg_m3: Optional[float] = None,
     carbon_price_inr_per_tco2e: float = DEFAULT_CARBON_PRICE_INR_PER_TCO2E,
     soil_type: Optional[str] = None,
+    cut_method: Optional[str] = None,
 ) -> PyrolysisOutput:
     """
     Estimate biochar yield and soil offsets for one field quadrant.
@@ -155,18 +181,24 @@ def compute_yield(
         raise ValueError("carbon_price_inr_per_tco2e must be between 0 and 100000")
 
     rho    = residue_density_kg_m3 or BULK_DENSITY[crop_lower]
-    h      = height_m if height_m is not None else HEIGHT_DEFAULTS.get(crop_lower, DEFAULT_HEIGHT_M)
+    cm_key = (cut_method or "default").strip().lower()
+    if cm_key not in HARVEST_CUT_METHODS:
+        cm_key = "default"
+    cm_cfg = HARVEST_CUT_METHODS[cm_key]
+    base_h = HEIGHT_DEFAULTS.get(crop_lower, DEFAULT_HEIGHT_M)
+    h      = height_m if height_m is not None else round(base_h * float(cm_cfg["height_mult"]), 4)
+    h_rel_unc = float(cm_cfg["uncertainty"]) if cut_method is not None else HEIGHT_REL_UNCERTAINTY
 
     # ---- Central estimate ----
     v, m_dry, y_central = _yield_formula(area_m2, scr, h, rho, mc, lcr)
     temperature_factor = float(np.clip(1.0 + (temperature_c - 500.0) / 1000.0, 0.80, 1.20))
     kiln_factor = {"retort": 1.0, "kontiki": 0.85, "batch": 0.92}[kiln_type]
     y_central *= temperature_factor * kiln_factor
-    n_pct, p_pct        = _offset(y_central)
+    n_pct, p_pct        = _offset(y_central, crop=crop_lower, area_m2=area_m2)
 
     # ---- Monte-Carlo uncertainty (fixed seed) ----
     rng = np.random.default_rng(MC_SEED)
-    h_samples   = rng.normal(h,   h   * HEIGHT_REL_UNCERTAINTY, MC_SAMPLES)
+    h_samples   = rng.normal(h,   h   * h_rel_unc, MC_SAMPLES)
     mc_samples  = np.clip(rng.normal(mc,  mc  * MC_REL_UNCERTAINTY,  MC_SAMPLES), 0.0, 0.99)
     lcr_samples = np.clip(rng.normal(lcr, lcr * LCR_REL_UNCERTAINTY, MC_SAMPLES), 0.01, None)
 
@@ -210,4 +242,6 @@ def compute_yield(
         ),
         process_emissions_kg_co2e=float(y_central * PROCESS_EMISSIONS_KG_CO2E_PER_BIOCHAR_KG),
         soil_dose_kg_per_acre=soil_dose,
+        cut_method=cm_key,
+        height_rel_uncertainty=h_rel_unc,
     )

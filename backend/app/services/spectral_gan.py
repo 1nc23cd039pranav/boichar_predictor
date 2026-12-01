@@ -193,9 +193,20 @@ def _estimate_mc_lcr(spectrum: np.ndarray) -> Tuple[float, float]:
     """
     r960 = float(spectrum[WATER_BAND_960_IDX])
     r980 = float(spectrum[WATER_BAND_980_IDX])
-    r970_interp = 0.5 * (r960 + r980)    # linear interpolation at 970 nm
+    try:
+        from scipy.interpolate import CubicSpline
+        i940 = BAND_LIST_NM.index(940)
+        i1000 = BAND_LIST_NM.index(1000)
+        cs = CubicSpline(
+            [940.0, 960.0, 980.0, 1000.0],
+            [float(spectrum[i940]), r960, r980, float(spectrum[i1000])],
+            bc_type="natural",
+        )
+        r970_interp = float(np.clip(cs(970.0), 0.0, 1.0))
+    except Exception:
+        r970_interp = 0.5 * (r960 + r980)
 
-    # Heuristic: lower reflectance at water bands → higher moisture
+    # Heuristic: lower reflectance at water bands -> higher moisture
     mc  = float(np.clip(1.0 - r970_interp * 1.5, 0.05, 0.80))
 
     r680 = float(spectrum[LIGNIN_BAND_680_IDX])
@@ -288,7 +299,7 @@ def predict_spectrum(
 
     note = (
         f"31-band spectral profile estimated for {crop.capitalize()} residue. "
-        "Lignin marker evaluated at 680 nm; moisture evaluated at 960–980 nm (interp. at 970 nm). "
+        "Lignin marker evaluated at 680 nm; moisture evaluated at 970 nm via natural cubic-spline interpolation over [940, 960, 980, 1000] nm. "
         "Estimated profile derived from residue chromaticity and empirical crop spectroscopy."
     )
 

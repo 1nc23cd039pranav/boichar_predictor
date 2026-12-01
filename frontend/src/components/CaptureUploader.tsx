@@ -8,12 +8,30 @@ import { Button } from './ui/Button';
 import { Alert } from './ui/Alert';
 import { FormField } from './ui/FormField';
 
+export type HarvestCutMethod =
+  | 'default'
+  | 'combine_standard'
+  | 'combine_high_cut'
+  | 'manual_sickle'
+  | 'mulched_flat'
+  | 'field_measured';
+
+const CUT_METHOD_PRESETS: Record<HarvestCutMethod, { label: string; mult: number; hint: string }> = {
+  default: { label: 'Crop default (±20%)', mult: 1.0, hint: 'Default uncalibrated variance (±20%)' },
+  combine_standard: { label: 'Combine harvester cut (±12%)', mult: 1.0, hint: 'Standard combine cutterbar height (±12%)' },
+  combine_high_cut: { label: 'Combine high-cut (±10%)', mult: 1.5, hint: 'Tall standing stubble (+50%, ±10%)' },
+  manual_sickle: { label: 'Manual sickle close cut (±10%)', mult: 0.625, hint: 'Low manual harvest cut (±10%)' },
+  mulched_flat: { label: 'Mulched / flattened mat (±10%)', mult: 0.45, hint: 'Chopped residue thickness (±10%)' },
+  field_measured: { label: 'Direct ruler measured (±5%)', mult: 1.0, hint: 'On-site ruler measurement (±5%)' },
+};
+
 export interface CaptureUploaderProps {
   onSubmit: (params: {
     image: File;
     crop: CropType;
     area_m2: number;
     stubble_height: number;
+    cut_method?: HarvestCutMethod;
   }) => void;
   loading: boolean;
   onCancel?: () => void;
@@ -175,6 +193,7 @@ export const CaptureUploader: React.FC<CaptureUploaderProps> = ({ onSubmit, load
   const [imgDimensions, setImgDimensions] = useState<{ w: number; h: number } | null>(null);
   const [dragging, setDragging] = useState(false);
   const [crop, setCrop] = useState<CropType>('wheat');
+  const [cutMethod, setCutMethod] = useState<HarvestCutMethod>('combine_standard');
   const [area, setArea] = useState('1');
   const [height, setHeight] = useState(String(CROP_METADATA.wheat.stubbleDefault));
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -266,6 +285,7 @@ export const CaptureUploader: React.FC<CaptureUploaderProps> = ({ onSubmit, load
       crop,
       area_m2: Number(area),
       stubble_height: Number(height),
+      cut_method: cutMethod,
     });
   };
 
@@ -292,7 +312,8 @@ export const CaptureUploader: React.FC<CaptureUploaderProps> = ({ onSubmit, load
                 className={`crop-card ${isSelected ? 'crop-card--selected' : ''}`}
                 onClick={() => {
                   setCrop(cKey);
-                  setHeight(String(meta.stubbleDefault));
+                  const mult = CUT_METHOD_PRESETS[cutMethod].mult;
+                  setHeight((meta.stubbleDefault * mult).toFixed(2));
                 }}
               >
                 <div className="crop-card__header">
@@ -464,7 +485,7 @@ export const CaptureUploader: React.FC<CaptureUploaderProps> = ({ onSubmit, load
         )}
       </div>
 
-      {/* 4. Area & Height */}
+      {/* 4. Area, Height & Harvest Calibration */}
       <div className="form-row">
         <FormField id="area-input" label="Field area (m²)" error={errors.area}>
           <input
@@ -481,13 +502,41 @@ export const CaptureUploader: React.FC<CaptureUploaderProps> = ({ onSubmit, load
           />
         </FormField>
 
+        <FormField
+          id="cut-method-select"
+          label="Harvest Calibration"
+          hint={CUT_METHOD_PRESETS[cutMethod].hint}
+        >
+          <select
+            id="cut-method-select"
+            className="field__input"
+            value={cutMethod}
+            onChange={(e) => {
+              const next = e.target.value as HarvestCutMethod;
+              setCutMethod(next);
+              if (next !== 'field_measured') {
+                setHeight((CROP_METADATA[crop].stubbleDefault * CUT_METHOD_PRESETS[next].mult).toFixed(2));
+              }
+            }}
+          >
+            {(Object.keys(CUT_METHOD_PRESETS) as HarvestCutMethod[]).map((k) => (
+              <option key={k} value={k}>
+                {CUT_METHOD_PRESETS[k].label}
+              </option>
+            ))}
+          </select>
+        </FormField>
+
         <FormField id="height-input" label="Stubble height (m)" error={errors.height}>
           <input
             id="height-input"
             type="number"
             className="field__input"
             value={height}
-            onChange={(e) => setHeight(e.target.value)}
+            onChange={(e) => {
+              setHeight(e.target.value);
+              setCutMethod('field_measured');
+            }}
             min="0.01"
             max="5"
             step="0.01"

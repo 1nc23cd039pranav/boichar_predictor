@@ -1,9 +1,9 @@
 /**
- * Nav.tsx - Accessible sticky navbar with grouped Tools dropdown + comprehensive mobile drawer.
+ * Nav.tsx - Accessible sticky navbar + responsive mobile drawer (without Modules dropdown).
  */
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
-import { Menu, Moon, Sun, LogOut, User as UserIcon, ChevronDown } from 'lucide-react';
+import { Menu, Moon, Sun, LogOut, User as UserIcon } from 'lucide-react';
 import { useAuth } from '../context/useAuth';
 import { useTheme } from '../context/useTheme';
 import { Drawer } from './ui/Drawer';
@@ -23,51 +23,11 @@ const PRIMARY_LINKS: NavItem[] = [
   { to: '/assistant', label: 'Assistant' },
 ];
 
-const TOOL_GROUPS: Array<{ title: string; items: NavItem[] }> = [
-  {
-    title: 'Computer Vision',
-    items: [
-      { to: '/classification', label: 'Residue Classifier' },
-      { to: '/detection', label: 'YOLO11 Object Detector' },
-      { to: '/segmentation', label: 'Mask Segmentation' },
-    ],
-  },
-  {
-    title: 'ML & Process Engineering',
-    items: [
-      { to: '/predictor', label: 'Biochar Yield Predictor' },
-      { to: '/simulator', label: 'Virtual Pyrolysis Simulator' },
-      { to: '/optimizer', label: 'Optuna Optimizer' },
-      { to: '/quality', label: 'Biochar Quality & Lab Ledger' },
-    ],
-  },
-  {
-    title: 'Geospatial, Reports & Research',
-    items: [
-      { to: '/map', label: 'Regional Residue Map' },
-      { to: '/reports', label: 'Reports & CSV Export' },
-      { to: '/admin', label: 'Research & Admin Telemetry' },
-    ],
-  },
-];
-
 export const Nav: React.FC = () => {
   const { user, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
-  const [toolsOpen, setToolsOpen] = useState(false);
-  const dropdownRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const onDocClick = (e: MouseEvent) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
-        setToolsOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', onDocClick);
-    return () => document.removeEventListener('mousedown', onDocClick);
-  }, []);
 
   const handleLogout = () => {
     logout();
@@ -103,38 +63,6 @@ export const Nav: React.FC = () => {
                 {item.label}
               </NavLink>
             ))}
-
-            <div className="nav-dropdown" ref={dropdownRef}>
-              <button
-                type="button"
-                className="navbar__link"
-                aria-expanded={toolsOpen}
-                onClick={() => setToolsOpen((o) => !o)}
-              >
-                Modules <ChevronDown size={14} aria-hidden="true" />
-              </button>
-              {toolsOpen && (
-                <div className="nav-dropdown__menu" role="menu">
-                  {TOOL_GROUPS.map((group) => (
-                    <div key={group.title}>
-                      <div className="nav-dropdown__group">{group.title}</div>
-                      {group.items.map((sub) => (
-                        <NavLink
-                          key={sub.to}
-                          to={sub.to}
-                          onClick={() => setToolsOpen(false)}
-                          className={({ isActive }) =>
-                            `nav-dropdown__item ${isActive ? 'nav-dropdown__item--active' : ''}`
-                          }
-                        >
-                          {sub.label}
-                        </NavLink>
-                      ))}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
           </div>
 
           <div className="navbar__actions">
@@ -163,7 +91,7 @@ export const Nav: React.FC = () => {
                   >
                     History
                   </NavLink>
-                  <div className="navbar__user-pill" title={user.email}>
+                  <div className="navbar__user-pill" title={`${user.email} (ID #${user.id})`}>
                     <span className="navbar__user-name">{user.name.split(' ')[0]}</span>
                     <NavLink to="/profile" className="navbar__link" aria-label="User profile">
                       <UserIcon size={15} aria-hidden="true" />
@@ -213,27 +141,8 @@ export const Nav: React.FC = () => {
           ))}
         </div>
 
-        {TOOL_GROUPS.map((grp) => (
-          <div key={grp.title}>
-            <hr className="divider" />
-            <div className="drawer-section-label">{grp.title}</div>
-            <div className="drawer-panel__nav">
-              {grp.items.map((item) => (
-                <NavLink
-                  key={item.to}
-                  to={item.to}
-                  className={({ isActive }) => `drawer-link ${isActive ? 'drawer-link--active' : ''}`}
-                  onClick={() => setMenuOpen(false)}
-                >
-                  {item.label}
-                </NavLink>
-              ))}
-            </div>
-          </div>
-        ))}
-
         <hr className="divider" />
-        <div className="drawer-section-label">Workspace & Docs</div>
+        <div className="drawer-section-label">Workspace &amp; Docs</div>
         <div className="drawer-panel__nav">
           {user ? (
             <>
@@ -247,7 +156,7 @@ export const Nav: React.FC = () => {
                 Settings
               </NavLink>
               <NavLink to="/profile" className="drawer-link" onClick={() => setMenuOpen(false)}>
-                Profile ({user.name})
+                Profile (#{user.id} · {user.name})
               </NavLink>
               <button type="button" className="drawer-link drawer-link--danger" onClick={handleLogout}>
                 Sign out
@@ -267,7 +176,7 @@ export const Nav: React.FC = () => {
             Methodology
           </NavLink>
           <NavLink to="/accuracy" className="drawer-link" onClick={() => setMenuOpen(false)}>
-            Accuracy & Limits
+            Accuracy &amp; Limits
           </NavLink>
         </div>
       </Drawer>

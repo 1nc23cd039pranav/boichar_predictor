@@ -1,51 +1,70 @@
-# Environment and secrets
+# Environment & secrets
 .env
 .env.*
 !.env.example
+*.local
 
-# Python environments, caches, coverage, and build output
+# Python virtual environments, bytecode & tool caches
+**/env/
 **/.venv/
 **/venv/
-**/env/
 **/__pycache__/
 *.py[cod]
-.pytest_cache/
-.ruff_cache/
+*$py.class
+**/.pytest_cache/
+**/.ruff_cache/
+**/.mypy_cache/
 .coverage
+coverage.xml
 htmlcov/
+*.egg-info/
+*.whl
 
-# Local databases and generated reports
-data/*.sqlite3
-backend/data/*.sqlite3
+# Local databases, SQLite journals & generated reports
+*.sqlite
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.sqlite3-journal
+*.db
 demo_report.pdf
+*.log
+logs/
+
+# ML weights, training runs & large local datasets
+*.pt
+*.pth
+*.onnx
+*.joblib
+checkpoints/*
+!checkpoints/*_eval.json
+runs/
 data/
 !backend/data/
 backend/data/*
 !backend/data/splits/
 backend/data/splits/*
 !backend/data/splits/*.json
-runs/
-__pycache__/
-*.pyc
 
-# Downloaded datasets and generated ML artifacts
-checkpoints/
-runs/
-yolo11n.pt
-backend/data/agro_hsr*/
-backend/data/cropandweed*/
-backend/data/roboflow*/
-backend/data/roboflow_download*/
-backend/data/roboflow_unified*/
-backend/data/sources/
-
-# Frontend dependencies and generated output
+# Frontend dependencies, caches & build output
 frontend/node_modules/
 frontend/dist/
+frontend/dist-ssr/
 frontend/.vercel/
+frontend/.vite/
+frontend/coverage/
+*.tsbuildinfo
 
-# Editor and operating-system files
-.vscode/
+# Browser automation & temporary verification profiles
+.chrome_tmp*/
+playwright-report/
+test-results/
+
+# Editor & OS files
+.vscode/*
+!.vscode/extensions.json
 .idea/
+*.swp
+*.swo
 .DS_Store
 Thumbs.db

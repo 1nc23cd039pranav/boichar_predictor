@@ -95,6 +95,8 @@ export interface PyrolysisResult {
   high_cn_flag:       boolean;
   r2_synthetic:       number | null;
   uncertainty_note:   string;
+  cut_method?:        string;
+  height_rel_uncertainty?: number;
   temperature_c: number;
   kiln_type: KilnType;
   temperature_note: string;

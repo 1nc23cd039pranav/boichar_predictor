@@ -1,0 +1,21 @@
+{
+  "status": "1_epoch_baseline",
+  "model": "yolo11n",
+  "checkpoint": "roboflow_detector/weights/best.pt",
+  "dataset": "backend/data/roboflow_unified (CC BY 4.0 merged 4-source detection set)",
+  "classes": ["crop", "weed", "straw_residue", "other"],
+  "training_setup": {
+    "epochs_completed": 1,
+    "imgsz": 320,
+    "batch": 16,
+    "fraction": 0.1,
+    "elapsed_sec": 1067.43
+  },
+  "metrics": {
+    "precision": 0.007,
+    "recall": 0.1813,
+    "mAP50": 0.0281,
+    "mAP50_95": 0.0167
+  },
+  "limitation": "Experimental 1-epoch CPU baseline on 10% fraction recorded in checkpoints/roboflow_detector/results.csv; GPU multi-epoch training required for field detection precision."
+}

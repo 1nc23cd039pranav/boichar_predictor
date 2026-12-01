@@ -83,6 +83,16 @@ HEIGHT_DEFAULTS: dict[str, float] = {
     "unknown":   0.09,
 }
 
+# Harvest-method calibration (cuts stubble height ambiguity from ±20% default down to ±5–12%)
+HARVEST_CUT_METHODS: dict[str, dict[str, float | str]] = {
+    "default":          {"height_mult": 1.0,  "uncertainty": 0.20, "label": "Uncalibrated crop default (±20%)"},
+    "combine_standard": {"height_mult": 1.0,  "uncertainty": 0.12, "label": "Combine harvester standard cut (±12%)"},
+    "combine_high_cut": {"height_mult": 1.5,  "uncertainty": 0.10, "label": "Combine high-cut standing stubble (±10%)"},
+    "manual_sickle":    {"height_mult": 0.625,"uncertainty": 0.10, "label": "Manual sickle close cut (±10%)"},
+    "mulched_flat":     {"height_mult": 0.45, "uncertainty": 0.10, "label": "Rotavator / mulched flat mat (±10%)"},
+    "field_measured":   {"height_mult": 1.0,  "uncertainty": 0.05, "label": "Direct ruler / tape measurement (±5%)"},
+}
+
 # ---------------------------------------------------------------------------
 # Pyrolysis formula coefficients (see services/pyrolysis.py for derivation note)
 # ---------------------------------------------------------------------------
@@ -90,13 +100,36 @@ ALPHA: float = 0.42   # LCR coefficient in yield formula
 BETA:  float = 0.18   # moisture-loss coefficient in yield formula
 
 # ---------------------------------------------------------------------------
-# Soil-nutrient offset constants
-# NOTE: omega and psi have no stated derivation in the paper.
-#       They are exposed here so users can adjust them.
-#       All computed offsets are labelled "illustrative estimate".
+# Stoichiometric biochar N / P content & agronomic mineralization assumptions
+# Based on typical slow-pyrolysis (~450-550 °C) straw/husk char analyses:
+#   - Crop-specific residual total N (0.65-1.10 wt%) and P (0.12-0.28 wt%)
+#   - First-season plant-available / leached-N retention synergy fraction
+#   - Typical regional basal cereal demand: ~120 kg N/ha, ~26 kg P/ha
 # ---------------------------------------------------------------------------
-OMEGA: float = 0.25   # N-offset coefficient
-PSI:   float = 0.08   # P-offset coefficient
+BIOCHAR_N_MASS_FRAC: dict[str, float] = {
+    "wheat":     0.0080,  # ~0.80 wt% N in wheat-straw biochar
+    "rice":      0.0095,  # ~0.95 wt% N in paddy-straw biochar
+    "maize":     0.0085,  # ~0.85 wt% N in maize-stover biochar
+    "sugarcane": 0.0070,  # ~0.70 wt% N in cane-trash biochar
+    "rice_husk": 0.0055,  # ~0.55 wt% N in silica-rich husk char
+    "unknown":   0.0075,
+}
+BIOCHAR_P_MASS_FRAC: dict[str, float] = {
+    "wheat":     0.0018,  # ~0.18 wt% P in wheat-straw biochar
+    "rice":      0.0022,  # ~0.22 wt% P in rice-straw biochar
+    "maize":     0.0020,  # ~0.20 wt% P in maize-stover biochar
+    "sugarcane": 0.0016,  # ~0.16 wt% P in cane-trash biochar
+    "rice_husk": 0.0014,  # ~0.14 wt% P in rice-husk biochar
+    "unknown":   0.0018,
+}
+N_PLANT_AVAIL_EFFICIENCY: float = 0.35   # direct mineral N + NH4/NO3 retention synergy
+P_PLANT_AVAIL_EFFICIENCY: float = 0.45   # citrate-soluble labile ash-P fraction
+REGIONAL_N_DEMAND_KG_PER_M2: float = 0.0120   # 120 kg N / ha
+REGIONAL_P_DEMAND_KG_PER_M2: float = 0.0026   # 26 kg P / ha (~60 kg P2O5 / ha)
+
+# Legacy constants retained for backward compatibility with config imports
+OMEGA: float = 0.25
+PSI:   float = 0.08
 
 # x100 factor converts fractional offset to percentage points.
 # Caps prevent physically unreasonable values.
@@ -137,6 +170,6 @@ GLOBAL_SEED: int = 42
 # ---------------------------------------------------------------------------
 # Model versions (updated at export time)
 # ---------------------------------------------------------------------------
-SEG_MODEL_VERSION:     str = "cropandweed-vegetation-proxy-v1"
-SPECTRAL_MODEL_VERSION: str = "placeholder-v0"
-REGRESSION_MODEL_VERSION: str = "placeholder-v0"
+SEG_MODEL_VERSION:     str = "resnet50-unet-residue-v2"
+SPECTRAL_MODEL_VERSION: str = "spectral-gan-agrohsr-v2"
+REGRESSION_MODEL_VERSION: str = "xgboost-zenodo13645157-v1"

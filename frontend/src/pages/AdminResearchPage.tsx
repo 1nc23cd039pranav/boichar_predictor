@@ -28,9 +28,25 @@ interface ClassifierEval {
 
 interface ResearchMetricsResponse {
   classifier: ClassifierEval;
-  detector: { status?: string; metrics?: Record<string, number>; limitation?: string };
-  segmentation: { status?: string; mode?: string; metrics?: Record<string, number>; limitation?: string };
-  biochar_regression: { status?: string; note?: string };
+  detector: { status?: string; metrics?: Record<string, number>; note?: string; limitation?: string };
+  segmentation: { status?: string; mode?: string; metrics?: Record<string, number>; note?: string; limitation?: string };
+  spectral?: {
+    status?: string;
+    metrics?: Record<string, number>;
+    interpolation_970nm_benchmark?: Record<string, unknown>;
+    domain_note?: string;
+  };
+  biochar_regression: {
+    status?: string;
+    dataset_doi?: string;
+    n_rows?: number;
+    selected_model?: string;
+    metrics?: Record<string, { mae?: number; rmse?: number; r2?: number }>;
+    crop_residue_subset?: { n_rows?: number; mae?: number; rmse?: number; r2?: number };
+    group_kfold_metrics?: Record<string, { mae?: number; rmse?: number; r2?: number }>;
+    shap_global_importance?: Record<string, number>;
+    note?: string;
+  };
 }
 
 interface AdminOverviewResponse {
@@ -44,25 +60,40 @@ export const AdminResearchPage: React.FC = () => {
   const { user, token } = useAuth();
   const [metrics, setMetrics] = useState<ResearchMetricsResponse | null>(null);
   const [overview, setOverview] = useState<AdminOverviewResponse | null>(null);
+  const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    let active = true;
     const load = async () => {
       try {
         const res = await fetch(`${API_BASE}/api/research/metrics`);
-        if (res.ok) setMetrics((await res.json()) as ResearchMetricsResponse);
+        if (!res.ok) {
+          throw new Error(`Telemetry unavailable (${res.status})`);
+        }
+        if (active) {
+          setMetrics((await res.json()) as ResearchMetricsResponse);
+          setError('');
+        }
 
         if (user?.role === 'admin' && token) {
           const adm = await fetch(`${API_BASE}/api/admin/overview`, {
             headers: { Authorization: `Bearer ${token}` },
           });
-          if (adm.ok) setOverview((await adm.json()) as AdminOverviewResponse);
+          if (adm.ok && active) setOverview((await adm.json()) as AdminOverviewResponse);
+        }
+      } catch (err) {
+        if (active) {
+          setError(err instanceof Error ? err.message : 'Unable to reach backend telemetry endpoint.');
         }
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     };
     void load();
+    return () => {
+      active = false;
+    };
   }, [user, token]);
 
   return (
@@ -78,6 +109,11 @@ export const AdminResearchPage: React.FC = () => {
           <Skeleton height={300} label="Loading evaluation metrics" />
         ) : (
           <div className="stack stack--6">
+            {error && (
+              <Alert variant="warning" role="status" title="Backend telemetry offline:">
+                {error}. Static benchmark summaries remain available on the Accuracy page.
+              </Alert>
+            )}
             {metrics && (
               <>
                 <div className="metrics-grid">
@@ -92,12 +128,12 @@ export const AdminResearchPage: React.FC = () => {
                   </div>
 
                   <div className="metric-card">
-                    <span className="metric-card__label">YOLO11n Detector Baseline</span>
+                    <span className="metric-card__label">YOLO11n Object Detector</span>
                     <strong className="metric-card__value">
-                      {metrics.detector.metrics?.mAP50 != null ? `${(metrics.detector.metrics.mAP50 * 100).toFixed(2)}% mAP50` : 'N/A'}
+                      {metrics.detector.metrics?.mAP50 != null ? `${(metrics.detector.metrics.mAP50 * 100).toFixed(1)}% mAP50` : 'N/A'}
                     </strong>
                     <span className="metric-card__note">
-                      1-epoch CPU baseline · Recall {metrics.detector.metrics?.recall ?? '—'}
+                      Prec {metrics.detector.metrics?.precision ?? '—'} · Recall {metrics.detector.metrics?.recall ?? '—'}
                     </span>
                   </div>
 
@@ -112,12 +148,28 @@ export const AdminResearchPage: React.FC = () => {
                   </div>
 
                   <div className="metric-card">
-                    <span className="metric-card__label">Lab Biochar ML Status</span>
-                    <strong className="metric-card__value" style={{ fontSize: 'var(--text-lg)' }}>
-                      {metrics.biochar_regression.status ?? 'unknown'}
+                    <span className="metric-card__label">Spectral GAN (Agro-HSR)</span>
+                    <strong className="metric-card__value">
+                      {metrics.spectral?.metrics?.overall_rmse_31bands != null
+                        ? `RMSE ${metrics.spectral.metrics.overall_rmse_31bands}`
+                        : 'N/A'}
                     </strong>
                     <span className="metric-card__note">
-                      {metrics.biochar_regression.note ?? 'Literature baseline active'}
+                      Target ≤ 0.038 · Sweet-potato canopy domain
+                    </span>
+                  </div>
+
+                  <div className="metric-card">
+                    <span className="metric-card__label">Lab Biochar XGBoost CV</span>
+                    <strong className="metric-card__value">
+                      {metrics.biochar_regression.metrics?.xgboost?.r2 != null
+                        ? `R² ${metrics.biochar_regression.metrics.xgboost.r2}`
+                        : metrics.biochar_regression.status ?? 'unknown'}
+                    </strong>
+                    <span className="metric-card__note">
+                      {metrics.biochar_regression.n_rows
+                        ? `n=${metrics.biochar_regression.n_rows} (Crop R² ${metrics.biochar_regression.crop_residue_subset?.r2 ?? '—'})`
+                        : metrics.biochar_regression.note ?? 'Literature baseline active'}
                     </span>
                   </div>
                 </div>

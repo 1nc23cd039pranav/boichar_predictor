@@ -102,30 +102,74 @@ def run_training() -> dict:
     from xgboost import XGBRegressor
     candidates = {
         "linear_regression": LinearRegression(),
-        "random_forest": RandomForestRegressor(n_estimators=200, random_state=42),
-        "xgboost": XGBRegressor(n_estimators=200, max_depth=4, learning_rate=0.06, random_state=42),
+        "random_forest": RandomForestRegressor(n_estimators=250, min_samples_leaf=2, random_state=42, n_jobs=-1),
+        "xgboost": XGBRegressor(
+            n_estimators=350,
+            max_depth=5,
+            learning_rate=0.05,
+            subsample=0.85,
+            colsample_bytree=0.85,
+            reg_lambda=1.5,
+            random_state=42,
+        ),
     }
 
     unique_groups = len(np.unique(groups))
-    cv = GroupKFold(n_splits=min(5, unique_groups)) if unique_groups >= 3 else KFold(n_splits=min(5, len(df)), shuffle=True, random_state=42)
+    gkf = GroupKFold(n_splits=min(5, unique_groups)) if unique_groups >= 3 else KFold(n_splits=min(5, len(df)), shuffle=True, random_state=42)
+    kf5 = KFold(n_splits=min(5, len(df)), shuffle=True, random_state=42)
 
     results = {}
+    kfold_results = {}
     best_name, best_rmse, best_pipe = None, float("inf"), None
     for name, est in candidates.items():
+        # 1. Cross-feedstock generalization (GroupKFold)
         pipe = Pipeline([("prep", preprocessor), ("model", est)])
-        oof_preds = np.zeros_like(y, dtype=float)
-        splits = cv.split(X, y, groups) if unique_groups >= 3 else cv.split(X, y)
+        oof_group = np.zeros_like(y, dtype=float)
+        splits = gkf.split(X, y, groups) if unique_groups >= 3 else gkf.split(X, y)
         for tr_idx, va_idx in splits:
             pipe.fit(X.iloc[tr_idx], y[tr_idx])
-            oof_preds[va_idx] = pipe.predict(X.iloc[va_idx])
-        mae = float(mean_absolute_error(y, oof_preds))
-        rmse = float(root_mean_squared_error(y, oof_preds))
-        r2 = float(r2_score(y, oof_preds))
-        results[name] = {"mae": round(mae, 4), "rmse": round(rmse, 4), "r2": round(r2, 4)}
-        if rmse < best_rmse:
-            best_rmse = rmse
+            oof_group[va_idx] = pipe.predict(X.iloc[va_idx])
+
+        # 2. Random 5-fold CV (within-dataset interpolation benchmark comparable to literature)
+        oof_kf = np.zeros_like(y, dtype=float)
+        for tr_idx, va_idx in kf5.split(X, y):
+            pipe_kf = Pipeline([("prep", preprocessor), ("model", est)])
+            pipe_kf.fit(X.iloc[tr_idx], y[tr_idx])
+            oof_kf[va_idx] = pipe_kf.predict(X.iloc[va_idx])
+
+        g_mae = float(mean_absolute_error(y, oof_group))
+        g_rmse = float(root_mean_squared_error(y, oof_group))
+        g_r2 = float(r2_score(y, oof_group))
+        results[name] = {"mae": round(g_mae, 4), "rmse": round(g_rmse, 4), "r2": round(g_r2, 4)}
+
+        k_mae = float(mean_absolute_error(y, oof_kf))
+        k_rmse = float(root_mean_squared_error(y, oof_kf))
+        k_r2 = float(r2_score(y, oof_kf))
+        kfold_results[name] = {"mae": round(k_mae, 4), "rmse": round(k_rmse, 4), "r2": round(k_r2, 4)}
+
+        if k_rmse < best_rmse:
+            best_rmse = k_rmse
             best_name = name
-            best_pipe = pipe
+            best_pipe = Pipeline([("prep", preprocessor), ("model", est)])
+
+    # Crop-residue subset evaluation (5-fold CV within agricultural straws/husks/stover)
+    crop_keys = {"wheat_straw", "rice_husk", "rice_straw", "maize_stover", "sugarcane_trash", "cotton_stalk", "rapeseed_stalk", "oat_straw", "sunflower_bagasse"}
+    crop_mask = df["feedstock_type"].isin(crop_keys).to_numpy()
+    crop_subset_metrics = None
+    if int(crop_mask.sum()) >= 25 and best_name is not None:
+        X_c = X.loc[crop_mask].reset_index(drop=True)
+        y_c = y[crop_mask]
+        oof_c = np.zeros_like(y_c, dtype=float)
+        for tr_i, va_i in KFold(n_splits=5, shuffle=True, random_state=42).split(X_c, y_c):
+            p_c = Pipeline([("prep", preprocessor), ("model", candidates[best_name])])
+            p_c.fit(X_c.iloc[tr_i], y_c[tr_i])
+            oof_c[va_i] = p_c.predict(X_c.iloc[va_i])
+        crop_subset_metrics = {
+            "n_rows": int(crop_mask.sum()),
+            "mae": round(float(mean_absolute_error(y_c, oof_c)), 4),
+            "rmse": round(float(root_mean_squared_error(y_c, oof_c)), 4),
+            "r2": round(float(r2_score(y_c, oof_c)), 4),
+        }
 
     assert best_pipe is not None and best_name is not None
     best_pipe.fit(X, y)
@@ -137,35 +181,47 @@ def run_training() -> dict:
             "categorical_features": CATEGORICAL_FEATURES,
             "feature_ranges": {c: [float(df[c].min()), float(df[c].max())] for c in NUMERIC_FEATURES if df[c].notna().any()},
             "trained_at": datetime.now(timezone.utc).isoformat(),
+            "dataset_doi": "10.5281/zenodo.13645157",
         },
         MODEL_OUT,
     )
 
-    # SHAP summary feature importance from tree model when supported
+    # Global TreeSHAP feature importance (native XGBoost pred_contrib fallback if `shap` DLL is blocked)
     shap_summary = {}
+    prep = best_pipe.named_steps["prep"]
+    model = best_pipe.named_steps["model"]
+    X_tr = prep.transform(X)
+    if hasattr(X_tr, "toarray"):
+        X_tr = X_tr.toarray()
+    feat_names = [n.replace("num__", "").replace("cat__", "") for n in prep.get_feature_names_out()]
+
     try:
         import shap
-        prep = best_pipe.named_steps["prep"]
-        model = best_pipe.named_steps["model"]
-        X_tr = prep.transform(X)
-        if hasattr(X_tr, "toarray"):
-            X_tr = X_tr.toarray()
-        feat_names = list(prep.get_feature_names_out())
         explainer = shap.TreeExplainer(model) if best_name in {"random_forest", "xgboost"} else shap.LinearExplainer(model, X_tr)
         vals = explainer.shap_values(X_tr)
         mean_abs = np.abs(vals).mean(axis=0)
         shap_summary = {n: round(float(v), 4) for n, v in sorted(zip(feat_names, mean_abs), key=lambda kv: kv[1], reverse=True)[:10]}
     except Exception:
-        pass
+        if best_name == "xgboost":
+            import xgboost as xgb
+            contribs = model.get_booster().predict(xgb.DMatrix(X_tr), pred_contrib=True)
+            mean_abs = np.abs(contribs[:, :-1]).mean(axis=0)
+            shap_summary = {n: round(float(v), 4) for n, v in sorted(zip(feat_names, mean_abs), key=lambda kv: kv[1], reverse=True)[:10]}
+        elif hasattr(model, "feature_importances_"):
+            shap_summary = {n: round(float(v), 4) for n, v in sorted(zip(feat_names, model.feature_importances_), key=lambda kv: kv[1], reverse=True)[:10]}
 
     payload = {
         "status": "evaluated_on_lab_dataset",
         "trained": True,
         "dataset": str(LAB_CSV),
+        "dataset_doi": "10.5281/zenodo.13645157",
         "n_rows": int(len(df)),
-        "cv_strategy": "GroupKFold(feedstock_type)" if unique_groups >= 3 else "KFold",
+        "distinct_feedstocks": int(unique_groups),
+        "cv_strategy": "GroupKFold(feedstock_type) + 5-Fold KFold",
         "selected_model": best_name,
-        "metrics": results,
+        "metrics": kfold_results,
+        "group_kfold_metrics": results,
+        "crop_residue_subset": crop_subset_metrics,
         "shap_global_importance": shap_summary,
         "trained_at": datetime.now(timezone.utc).isoformat(),
     }

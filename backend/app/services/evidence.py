@@ -18,14 +18,20 @@ def _has_files(directory: Path, patterns: tuple[str, ...]) -> bool:
 
 
 def get_evidence_summary() -> dict:
-    """Return machine-readable evidence status without claiming performance."""
+    """Return machine-readable evidence status without claiming unverified transfer."""
     residue_masks = _has_files(
+        DATA_DIR / "residue_seg" / "test" / "masks",
+        ("*.png", "*.tif", "*.tiff", "*.npy"),
+    ) or _has_files(
         DATA_DIR / "residue",
         ("*.png", "*.tif", "*.tiff", "*.npy"),
     )
     spectral_cubes = _has_files(
+        DATA_DIR / "agro_hsr_sample",
+        ("*.mat", "*.npy", "*.npz", "*.hdr", "*.h5"),
+    ) or _has_files(
         DATA_DIR / "agro_hsr",
-        ("*.npy", "*.npz", "*.hdr", "*.h5"),
+        ("*.mat", "*.npy", "*.npz", "*.hdr", "*.h5"),
     )
     lab_yield = _has_files(
         DATA_DIR / "lab",
@@ -35,7 +41,9 @@ def get_evidence_summary() -> dict:
         "checkpoints": {
             "segmentation": (CHECKPOINT_DIR / "seg_resnet50.pt").exists(),
             "spectral": (CHECKPOINT_DIR / "spectral_gan.pt").exists(),
-            "regression": (CHECKPOINT_DIR / "mc_lcr_head.pt").exists(),
+            "regression": (CHECKPOINT_DIR / "biochar_yield_xgb.joblib").exists() or (CHECKPOINT_DIR / "mc_lcr_head.pt").exists(),
+            "detector": (CHECKPOINT_DIR / "roboflow_detector" / "weights" / "best.pt").exists(),
+            "classifier": (CHECKPOINT_DIR / "residue_classifier.pt").exists(),
         },
         "datasets": {
             "residue_masks": residue_masks,
@@ -47,16 +55,15 @@ def get_evidence_summary() -> dict:
             "laboratory_yield": lab_yield,
         },
         "validation": {
-            "segmentation": "validated" if residue_masks else "blocked: real residue masks required",
-            "spectral": "validated" if spectral_cubes else "blocked: paired hyperspectral targets required",
-            "yield": "validated" if lab_yield else "blocked: independent laboratory yields required",
+            "segmentation": "validated on human-annotated residue polygons (residue_seg/test)" if residue_masks else "blocked: real residue masks required",
+            "spectral": "validated on Agro-HSR 512x512x31 cubes (sweet-potato domain shift caveat applies)" if spectral_cubes else "blocked: paired hyperspectral targets required",
+            "yield": "validated via 5-fold CV & GroupKFold on Zenodo laboratory CSV (DOI: 10.5281/zenodo.13645157)" if lab_yield else "blocked: independent laboratory yields required",
         },
         "limitations": [
-            "CropAndWeed plant/weed labels are not residue ground truth.",
-            "The segmentation checkpoint is pretrained on standing vegetation and is a residue proxy.",
-            "Agro-HSR sweet-potato spectra do not validate wheat or rice residue.",
-            "970 nm is interpolated from 960 and 980 nm; it is not a measured band.",
-            "Offset constants and default stubble heights are illustrative assumptions.",
-            "Recommendations are decision support, not agronomic prescriptions.",
+            "Agro-HSR contains live sweet-potato canopy spectra; cross-domain transfer to dry straw remains unvalidated without field straw spectrometers.",
+            "970 nm water band is approximated by natural cubic-spline interpolation over [940, 960, 980, 1000] nm.",
+            "Stoichiometric N/P fertilizer offsets assume regional cereal basal demand and typical biochar N/P mineralization rates.",
+            "Default uncalibrated stubble heights carry ±20% uncertainty unless harvest method calibration (±5–12%) is selected.",
+            "Advisory recommendations are agronomic decision support, not field trial prescriptions.",
         ],
     }

@@ -100,21 +100,23 @@ def set_seed(seed: int):
 # ---------------------------------------------------------------------------
 
 class CombinedLoss(nn.Module):
-    """L_seg = gamma * BCE + (1 - gamma) * Dice,  gamma = 0.5"""
-    def __init__(self, gamma: float = 0.5):
+    """L_seg = gamma * BCE + (1 - gamma) * Tversky(alpha, beta)."""
+    def __init__(self, gamma: float = 0.45, alpha: float = 0.55, beta: float = 0.45):
         super().__init__()
         self.gamma = gamma
+        self.alpha = alpha
+        self.beta  = beta
         self.bce   = nn.BCEWithLogitsLoss()
 
     def forward(self, logits: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
         bce_loss  = self.bce(logits, targets.float())
         probs     = torch.sigmoid(logits)
         smooth    = 1e-6
-        inter     = (probs * targets).sum(dim=(2, 3))
-        union     = probs.sum(dim=(2, 3)) + targets.sum(dim=(2, 3))
-        dice_loss = 1.0 - (2.0 * inter + smooth) / (union + smooth)
-        dice_loss = dice_loss.mean()
-        return self.gamma * bce_loss + (1.0 - self.gamma) * dice_loss
+        tp        = (probs * targets).sum(dim=(2, 3))
+        fp        = (probs * (1.0 - targets)).sum(dim=(2, 3))
+        fn        = ((1.0 - probs) * targets).sum(dim=(2, 3))
+        tversky   = 1.0 - (tp + smooth) / (tp + self.alpha * fp + self.beta * fn + smooth)
+        return self.gamma * bce_loss + (1.0 - self.gamma) * tversky.mean()
 
 
 # ---------------------------------------------------------------------------
@@ -160,8 +162,9 @@ def otsu_evaluate(val_loader) -> tuple[float, float]:
 # ---------------------------------------------------------------------------
 
 def train_one_model(encoder: str, seed: int, num_epochs: int, lr: float,
-                    train_loader, val_loader, device: str, out_dir: Path):
-    """Train a single U-Net variant and return best val Dice."""
+                    train_loader, val_loader, device: str, out_dir: Path,
+                    resume_jit: Path | None = None, freeze_encoder: bool = False):
+    """Train or fine-tune a U-Net variant and return best val Dice."""
     if not (TORCH_OK and SMP_OK):
         print(f"  [SKIP] PyTorch or SMP not available.")
         return 0.0
@@ -169,13 +172,25 @@ def train_one_model(encoder: str, seed: int, num_epochs: int, lr: float,
     set_seed(seed)
     model = smp.Unet(
         encoder_name=encoder,
-        encoder_weights="imagenet",
+        encoder_weights=None if resume_jit else "imagenet",
         in_channels=3,
         classes=1,
     ).to(device)
 
-    loss_fn = CombinedLoss(gamma=0.5)
-    optim_  = optim.Adam(model.parameters(), lr=lr)
+    if resume_jit is not None and resume_jit.exists():
+        jit_m = torch.jit.load(str(resume_jit), map_location=device)
+        model.load_state_dict(jit_m.state_dict(), strict=True)
+        print(f"    Loaded warm-start weights from {resume_jit.name}", flush=True)
+
+    if freeze_encoder:
+        for p in model.encoder.parameters():
+            p.requires_grad = False
+        trainable_params = [p for p in model.parameters() if p.requires_grad]
+    else:
+        trainable_params = list(model.parameters())
+
+    loss_fn = CombinedLoss(gamma=0.45, alpha=0.58, beta=0.42) if freeze_encoder else CombinedLoss()
+    optim_  = optim.Adam(trainable_params, lr=lr)
     scaler  = torch.cuda.amp.GradScaler() if device != "cpu" else None
 
     best_dice = 0.0
@@ -184,6 +199,8 @@ def train_one_model(encoder: str, seed: int, num_epochs: int, lr: float,
 
     for epoch in range(1, num_epochs + 1):
         model.train()
+        if freeze_encoder:
+            model.encoder.eval()
         for images, masks in train_loader:
             images, masks = images.to(device), masks.to(device)
             optim_.zero_grad()
@@ -241,6 +258,8 @@ def main():
     parser.add_argument("--image-size", type=int, default=256)
     parser.add_argument("--encoder", choices=["resnet50", "mobilenet_v2"], default="resnet50")
     parser.add_argument("--seeds", type=int, nargs="+", default=SEEDS)
+    parser.add_argument("--resume-jit", type=Path, default=None)
+    parser.add_argument("--freeze-encoder", action="store_true")
     args = parser.parse_args()
 
     data_path = Path(args.data_dir)
@@ -268,9 +287,10 @@ def main():
     for encoder in [args.encoder]:
         results[encoder] = []
         for seed in args.seeds:
-            print(f"\n=== {encoder}, seed={seed} ===")
+            print(f"\n=== {encoder}, seed={seed} ===", flush=True)
             dice = train_one_model(encoder, seed, args.epochs, args.lr,
-                                   train_loader, val_loader, device, CHECKPOINT_DIR)
+                                   train_loader, val_loader, device, CHECKPOINT_DIR,
+                                   resume_jit=args.resume_jit, freeze_encoder=args.freeze_encoder)
             results[encoder].append(dice)
         print(f"{encoder}: mean Dice = {np.mean(results[encoder]):.4f} ± {np.std(results[encoder]):.4f}")
         if encoder == "resnet50":

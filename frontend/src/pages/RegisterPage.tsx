@@ -39,7 +39,13 @@ export const RegisterPage: React.FC = () => {
       toast.success('Account created.');
       navigate('/dashboard');
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Registration failed');
+      const msg = err instanceof Error ? err.message : 'Registration failed';
+      if (msg.toLowerCase().includes('already registered')) {
+        toast.error('Account already exists. Redirecting to Sign in…');
+        navigate(`/login?email=${encodeURIComponent(email.trim().toLowerCase())}`);
+      } else {
+        toast.error(msg);
+      }
     } finally {
       setLoading(false);
     }

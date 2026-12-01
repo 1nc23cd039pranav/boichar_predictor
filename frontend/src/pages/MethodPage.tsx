@@ -26,19 +26,21 @@ Soil Cover Ratio (SCR) = residue pixels / total image pixels.`,
   {
     step: '03',
     title: 'Spectral Super-Resolution (400–1000 nm)',
-    body: `Reconstructs 31 discrete reflectance bands in 20 nm steps from mean residue RGB chromaticity.
-Water absorption proxy is interpolated at 970 nm from 960 nm and 980 nm; lignin absorption proxy uses 680 nm.`,
-    note: 'RGB images alone cannot measure moisture directly like physical ovens or lab spectrometers.',
+    body: `LayerNorm SpectralGenerator (GAN) reconstructs 31 discrete reflectance bands in 20 nm steps from mean residue RGB.
+Water absorption proxy is interpolated at 970 nm via natural CubicSpline across [940, 960, 980, 1000] nm; lignin absorption uses 680 nm.`,
+    note: 'Benchmarked on Agro-HSR 512x512x31 foliage cubes (RMSE 0.0206); field-straw spectroscopy calibration still improves cross-domain transfer.',
   },
   {
     step: '04',
-    title: 'Pyrolysis Stoichiometry & Monte Carlo Uncertainty',
+    title: 'Pyrolysis Stoichiometry, Lab XGBoost & Uncertainty',
     body: `V_biomass = A_field × SCR × h_stubble  [m³]
 M_dry     = V_biomass × ρ_crop × (1 − MC)  [kg]
 Y_biochar = M_dry × (0.42 × LCR + 0.18 × (1 − MC)) × temp_factor × kiln_factor  [kg]
+N/P Offset% = 100 × (Dose × f_nutrient(crop) × η_avail / Regional_Demand), capped at 60% N / 50% P.
 
-1,000 Monte Carlo draws (±20% height, ±10% MC, ±10% LCR) produce Low (P10), Central (P50), and High (P90) bounds.`,
-    note: 'Carbon sequestration and nutrient offset values are screening calculations, not certified credits or prescriptions.',
+1,000 Monte Carlo draws (±5–12% calibrated cut method or ±20% default height, ±10% MC, ±10% LCR) yield P10/P50/P90 bounds.
+Process yield prediction uses XGBoost + native TreeSHAP trained on 1,542 Zenodo laboratory runs (DOI: 10.5281/zenodo.13645157).`,
+    note: 'Carbon sequestration and nutrient offset values are screening calculations, not certified credits or laboratory prescriptions.',
   },
   {
     step: '05',

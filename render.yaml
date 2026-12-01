@@ -1,3 +1,9 @@
+databases:
+  - name: agribiochar-db
+    databaseName: agribiochar
+    user: agribiochar
+    plan: free
+
 services:
   - type: web
     name: boichar-predictor
@@ -14,6 +20,8 @@ services:
       - key: GEMINI_API_KEY
         sync: false
       - key: DATABASE_URL
-        sync: false
+        fromDatabase:
+          name: agribiochar-db
+          property: connectionString
       - key: CORS_ORIGINS
-        value: https://boichar-predictor.vercel.app,http://localhost:5173,http://localhost:5180
+        value: https://boichar-predictor.vercel.app,https://biochar-predictor.vercel.app,http://localhost:5173,http://localhost:5180

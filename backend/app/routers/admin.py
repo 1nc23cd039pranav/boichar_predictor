@@ -107,6 +107,8 @@ def research_metrics():
         or {"status": "1_epoch_baseline", "metrics": {"precision": 0.007, "recall": 0.1813, "mAP50": 0.0281, "mAP50_95": 0.0167}},
         "segmentation": _read_json(CHECKPOINT_DIR / "segmentation_eval.json")
         or {"status": "not_evaluated", "note": "Run ml/eval_cv.py to evaluate."},
+        "spectral": _read_json(CHECKPOINT_DIR / "spectral_eval.json")
+        or {"status": "not_evaluated", "note": "Run ml/eval_spectral.py to evaluate."},
         "biochar_regression": _read_json(CHECKPOINT_DIR / "biochar_yield_eval.json")
         or {"status": "awaiting_experimental_dataset", "note": "Experimental lab CSV required."},
     }

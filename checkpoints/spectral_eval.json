@@ -1,0 +1,79 @@
+{
+  "status": "evaluated_on_agro_hsr_canopy",
+  "model": "spectral_gan (SpectralGenerator RGB->31 bands)",
+  "dataset": "Agro-HSR Test_RGB + Test_Spec (n=8 paired 512x512x31 cubes)",
+  "domain_note": "Agro-HSR contains live sweet-potato foliage spectra, NOT senescent crop straw. Metrics measure within-dataset Agro-HSR spectral reconstruction; cross-domain transfer to dry agricultural straw requires paired straw spectrometer ground truth.",
+  "metrics": {
+    "overall_rmse_31bands": 0.0206,
+    "rmse_std": 0.0075,
+    "mae_680nm": 0.032,
+    "mae_960nm": 0.0074,
+    "mae_980nm": 0.0119
+  },
+  "interpolation_970nm_benchmark": {
+    "method_used_in_service": "cubic_spline([940, 960, 980, 1000])",
+    "proxy_loo_wavelength_nm": 960,
+    "linear_mae": 0.0169,
+    "cubic_spline_mae": 0.01214,
+    "note": "Evaluated via leave-one-band-out at 960 nm across Agro-HSR NIR plateau because 970 nm is not directly sampled."
+  },
+  "per_sample": [
+    {
+      "sample": "Test_1",
+      "rmse_31bands": 0.0125,
+      "abs_err_680nm": 0.0365,
+      "abs_err_960nm": 0.0028,
+      "abs_err_980nm": 0.0034
+    },
+    {
+      "sample": "Test_2",
+      "rmse_31bands": 0.0132,
+      "abs_err_680nm": 0.0045,
+      "abs_err_960nm": 0.0084,
+      "abs_err_980nm": 0.009
+    },
+    {
+      "sample": "Test_3",
+      "rmse_31bands": 0.0328,
+      "abs_err_680nm": 0.0789,
+      "abs_err_960nm": 0.0099,
+      "abs_err_980nm": 0.024
+    },
+    {
+      "sample": "Test_4",
+      "rmse_31bands": 0.0215,
+      "abs_err_680nm": 0.0591,
+      "abs_err_960nm": 0.0014,
+      "abs_err_980nm": 0.0095
+    },
+    {
+      "sample": "Test_5",
+      "rmse_31bands": 0.0276,
+      "abs_err_680nm": 0.0007,
+      "abs_err_960nm": 0.0115,
+      "abs_err_980nm": 0.0171
+    },
+    {
+      "sample": "Test_6",
+      "rmse_31bands": 0.028,
+      "abs_err_680nm": 0.0289,
+      "abs_err_960nm": 0.0097,
+      "abs_err_980nm": 0.0119
+    },
+    {
+      "sample": "Test_7",
+      "rmse_31bands": 0.0142,
+      "abs_err_680nm": 0.0056,
+      "abs_err_960nm": 0.0101,
+      "abs_err_980nm": 0.016
+    },
+    {
+      "sample": "Test_8",
+      "rmse_31bands": 0.0148,
+      "abs_err_680nm": 0.0418,
+      "abs_err_960nm": 0.0056,
+      "abs_err_980nm": 0.0043
+    }
+  ],
+  "evaluated_at": "2026-12-01T13:18:24.718169+00:00"
+}

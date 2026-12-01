@@ -90,6 +90,8 @@ class PyrolysisResult(BaseModel):
     high_cn_flag:       bool  = Field(description="True when LCR > threshold → legume rotation required")
     r2_synthetic:       Optional[float] = Field(None, description="Self-consistency R² on synthetic data only")
     uncertainty_note:   str   = "Uncertainty propagated via Monte Carlo (±20% height, ±10% MC, ±10% LCR)."
+    cut_method:         str   = "default"
+    height_rel_uncertainty: float = 0.20
     temperature_c: float = 500.0
     kiln_type: str = "retort"
     temperature_note: str = (

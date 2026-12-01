@@ -33,7 +33,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response, JSONResponse
 
 from app.config import (
-    DEFAULT_AREA_M2, DEFAULT_HEIGHT_M, HEIGHT_DEFAULTS,
+    DEFAULT_AREA_M2, DEFAULT_HEIGHT_M, HEIGHT_DEFAULTS, HARVEST_CUT_METHODS,
     SEG_MODEL_VERSION, SPECTRAL_MODEL_VERSION, REGRESSION_MODEL_VERSION,
     GEMINI_MODEL,
     CORS_ORIGINS,
@@ -259,6 +259,7 @@ async def analyze(
     soil_type: Optional[str] = Form(default=None),
     soil_ph: Optional[float] = Form(default=None, ge=3.0, le=11.0),
     next_crop: Optional[str] = Form(default=None, max_length=80),
+    cut_method: Optional[str] = Form(default=None, max_length=40),
 ):
     t_total = time.perf_counter()
     _enforce_rate_limit(request.client.host if request.client else "unknown")
@@ -283,7 +284,10 @@ async def analyze(
     # typical smartphone photos (4 MP → ~1 MP).
     bgr = _resize_for_pipeline(bgr)
     crop_str = crop.value
-    h_stubble = stubble_height or HEIGHT_DEFAULTS.get(crop_str, DEFAULT_HEIGHT_M)
+    base_h = HEIGHT_DEFAULTS.get(crop_str, DEFAULT_HEIGHT_M)
+    cm_key = (cut_method or "default").strip().lower()
+    cm_mult = float(HARVEST_CUT_METHODS.get(cm_key, HARVEST_CUT_METHODS["default"])["height_mult"])
+    h_stubble = stubble_height or round(base_h * cm_mult, 4)
 
     # ---- Stage 1: Calibration ----
     t1 = time.perf_counter()
@@ -367,16 +371,18 @@ async def analyze(
         mc=mc,
         lcr=lcr,
         area_m2=area_m2,
-        height_m=h_stubble,
+        height_m=stubble_height,
         temperature_c=pyrolysis_temperature_c,
         kiln_type=kiln_type,
         residue_density_kg_m3=residue_density_kg_m3,
         carbon_price_inr_per_tco2e=carbon_price_inr_per_tco2e,
         soil_type=soil_type if soil_type in SOIL_TYPES else None,
+        cut_method=cut_method,
     )
     logger.info("Pyrolysis: yield_central=%.3f kg, N_offset=%.1f%%, P_offset=%.1f%%",
                 pyr_out.biochar_yield.central, pyr_out.n_offset_pct, pyr_out.p_offset_pct)
 
+    unc_pct = int(round(pyr_out.height_rel_uncertainty * 100))
     pyr_result = PyrolysisResult(
         volume_biomass_m3=pyr_out.volume_biomass_m3,
         dry_mass_kg=pyr_out.dry_mass_kg,
@@ -387,7 +393,12 @@ async def analyze(
         ),
         n_offset_pct=pyr_out.n_offset_pct,
         p_offset_pct=pyr_out.p_offset_pct,
+        n_offset_note="Stoichiometric crop-biochar N mass-balance + leaching-retention estimate (not a soil lab test).",
+        p_offset_note="Stoichiometric citrate-soluble biochar ash-P mass-balance estimate (not a soil lab test).",
         high_cn_flag=pyr_out.high_cn_flag,
+        uncertainty_note=f"Uncertainty propagated via Monte Carlo (±{unc_pct}% height [{pyr_out.cut_method}], ±10% MC, ±10% LCR).",
+        cut_method=pyr_out.cut_method,
+        height_rel_uncertainty=pyr_out.height_rel_uncertainty,
         temperature_c=pyr_out.temperature_c,
         kiln_type=pyr_out.kiln_type,
         carbon_sequestered_kg_co2e=pyr_out.carbon_sequestered_kg_co2e,
