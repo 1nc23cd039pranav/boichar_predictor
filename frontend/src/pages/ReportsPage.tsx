@@ -3,7 +3,9 @@
  */
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import toast from 'react-hot-toast';
 import { API_BASE } from '../api/api';
+import { useAuth } from '../context/useAuth';
 import { Container } from '../components/layout/Container';
 import { PageHeader } from '../components/layout/PageHeader';
 import { Card } from '../components/ui/Card';
@@ -25,31 +27,57 @@ interface AnalysisLogRow {
 }
 
 export const ReportsPage: React.FC = () => {
+  const { token } = useAuth();
   const [logs, setLogs] = useState<AnalysisLogRow[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    fetch(`${API_BASE}/api/analyses`)
+    let active = true;
+    const headers: HeadersInit = token ? { Authorization: `Bearer ${token}` } : {};
+    fetch(`${API_BASE}/api/analyses`, { cache: 'no-store', headers })
       .then((res) => (res.ok ? (res.json() as Promise<AnalysisLogRow[]>) : []))
       .then((data) => {
+        if (!active) return;
         setLogs(Array.isArray(data) ? data : []);
         setLoading(false);
       })
-      .catch(() => setLoading(false));
-  }, []);
+      .catch(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [token]);
+
+  const handleExportCsv = async () => {
+    try {
+      const headers: HeadersInit = token ? { Authorization: `Bearer ${token}` } : {};
+      const res = await fetch(`${API_BASE}/api/reports/csv`, { headers });
+      if (!res.ok) throw new Error('CSV export failed');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'agribiochar_my_analyses.csv';
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Export failed');
+    }
+  };
 
   return (
     <div className="page-content">
       <Container>
         <PageHeader
           eyebrow="Reporting & Data Export / Phase 14"
-          title="Research & Production Reports"
-          description="Download structured CSV telemetry tables, generate vector PDF field reports, or print curated project summaries."
+          title="My Reports & Data Export"
+          description="Download your structured CSV telemetry tables, generate vector PDF field reports, or print your activity summaries."
           actions={
             <div className="cluster no-print">
-              <a className="btn btn--primary" href={`${API_BASE}/api/reports/csv`} download="agribiochar_analyses.csv">
-                Export Analyses CSV
-              </a>
+              <Button type="button" variant="primary" onClick={() => void handleExportCsv()}>
+                Export My Analyses CSV
+              </Button>
               <Button type="button" variant="outline" onClick={() => window.print()}>
                 Print Summary View
               </Button>

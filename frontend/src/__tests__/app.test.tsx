@@ -39,12 +39,13 @@ describe('AgriBiochar Intelligence Core UI', () => {
     );
   });
 
-  it('renders responsive navbar with brand, no Modules menu, and no Economics link', () => {
+  it('renders responsive navbar with brand, no Modules menu, no Economics link, and no Assistant link', () => {
     render(wrap(<Nav />));
     expect(screen.getByText(/AgriBiochar/i)).toBeInTheDocument();
     expect(screen.getAllByText('Analyze').length).toBeGreaterThan(0);
     expect(screen.queryByText('Modules')).not.toBeInTheDocument();
     expect(screen.queryByText('Economics')).not.toBeInTheDocument();
+    expect(screen.queryByText('Assistant')).not.toBeInTheDocument();
   });
 
   it('renders Footer without Accuracy & Limits or Admin link', () => {
@@ -82,7 +83,7 @@ describe('AgriBiochar Intelligence Core UI', () => {
     expect(screen.getByText(/Software Simulation Notice/i)).toBeInTheDocument();
   });
 
-  it('displays saved user accounts on LoginPage and prefills selected email', () => {
+  it('renders clean database-backed LoginPage without device-saved user accounts or admin link', () => {
     localStorage.setItem(
       'agri_saved_accounts',
       JSON.stringify([
@@ -90,12 +91,11 @@ describe('AgriBiochar Intelligence Core UI', () => {
       ])
     );
     render(wrap(<LoginPage />));
-    expect(screen.getByText(/Saved User Accounts on this device/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Saved User Accounts on this device/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Open Admin Panel/i)).not.toBeInTheDocument();
-    const accountBtn = screen.getByRole('button', { name: /#42/i });
-    fireEvent.click(accountBtn);
-    expect((screen.getByLabelText(/Email address/i) as HTMLInputElement).value).toBe('asha@example.com');
-    localStorage.removeItem('agri_saved_accounts');
+    expect(localStorage.getItem('agri_saved_accounts')).toBeNull();
+    expect(screen.getByLabelText(/Email address/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Password/i)).toBeInTheDocument();
   });
 
   it('renders CaptureUploader without manual Crop Selector or Harvest Calibration and opens live camera modal', () => {

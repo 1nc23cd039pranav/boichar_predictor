@@ -71,7 +71,7 @@ export const PrivacyPage: React.FC = () => (
             <h2>Third-Party Advisory API</h2>
             <p className="text-secondary">
               Only computed numeric metrics and crop descriptors are sent to Google Gemini when generating optional AI
-              advisories or assistant answers; fallback templates operate offline when unavailable.
+              advisories; deterministic screening summaries operate offline when unavailable.
             </p>
           </section>
           <section className="stack stack--2">

@@ -22,6 +22,18 @@ const ADVISORY_TABS: TabItem<AdvisoryTab>[] = [
   { id: 'carbon', label: 'Estimated Offsets & Carbon' },
 ];
 
+function formatAdvisoryError(raw?: string | null): string {
+  if (!raw) return 'Live Gemini AI was unreachable for this run.';
+  const low = raw.toLowerCase();
+  if (low.includes('user location is not supported') || low.includes('failed_precondition')) {
+    return (
+      'Live Gemini AI was blocked for the backend server location (400 FAILED_PRECONDITION). ' +
+      'Set a Vertex AI Express key (AQ.*), redeploy the backend in a supported US region (Oregon/Ohio), or add GROQ_API_KEY / OPENROUTER_API_KEY.'
+    );
+  }
+  return raw.replace(/\s*\{'error':[\s\S]*$/i, '').trim() || raw;
+}
+
 export const AdvisoryCard: React.FC<AdvisoryCardProps> = ({
   advisory,
   highCnFlag,
@@ -116,9 +128,13 @@ export const AdvisoryCard: React.FC<AdvisoryCardProps> = ({
 
         {!advisory.ai_generated && (
           <Alert variant="warning" title="Live Gemini AI Advisory Temporarily Unavailable">
-            {advisory.advisory_error
-              ? `${advisory.advisory_error} Showing a deterministic metric-specific screening summary for this photo.`
-              : advisory.fallback_label || 'Live Gemini AI was unreachable for this run.'}
+            <span>{formatAdvisoryError(advisory.advisory_error)} Showing a deterministic metric-specific screening summary for this photo.</span>
+            {advisory.advisory_error && advisory.advisory_error.includes('{') && (
+              <details style={{ marginTop: 6 }}>
+                <summary className="text-xs" style={{ cursor: 'pointer' }}>Technical details</summary>
+                <pre className="text-xs" style={{ whiteSpace: 'pre-wrap', marginTop: 4 }}>{advisory.advisory_error}</pre>
+              </details>
+            )}
           </Alert>
         )}
 
@@ -141,10 +157,10 @@ export const AdvisoryCard: React.FC<AdvisoryCardProps> = ({
               />
             </svg>
             <div>
-              <strong className="text-sm">High C:N Ratio Alert (LCR &gt; 1.40)</strong>
+              <strong className="text-sm">Agronomic Guardrail: High C:N Ratio Residue (LCR &gt; 1.40)</strong>
               <p className="text-xs" style={{ marginTop: 4 }}>
-                Elevated lignin content relative to cellulose increases risk of soil nitrogen immobilisation.
-                A nitrogen-fixing legume rotation is deterministically prioritized.
+                Elevated lignin content relative to cellulose increases temporary soil nitrogen tie-up risk.
+                A nitrogen-fixing legume rotation (e.g., chickpea, lentil, mungbean) and compost co-application are prioritized.
               </p>
             </div>
           </div>

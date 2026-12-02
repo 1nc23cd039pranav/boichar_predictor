@@ -320,7 +320,10 @@ def list_simulations(db: Session = Depends(get_db), user: Optional[dict] = Depen
     init_db()
     q = db.query(PyrolysisSimulation)
     if user:
-        q = q.filter((PyrolysisSimulation.user_id == user["id"]) | (PyrolysisSimulation.user_id.is_(None)))
+        if user.get("role") != "admin":
+            q = q.filter(PyrolysisSimulation.user_id == user["id"])
+    else:
+        q = q.filter(PyrolysisSimulation.user_id.is_(None))
     rows = q.order_by(PyrolysisSimulation.id.desc()).limit(30).all()
     return [
         {
@@ -539,9 +542,15 @@ def save_lab_quality(
 
 
 @router.get("/quality", summary="List recorded biochar quality assessments")
-def list_quality(db: Session = Depends(get_db)):
+def list_quality(db: Session = Depends(get_db), user: Optional[dict] = Depends(get_current_user)):
     init_db()
-    rows = db.query(QualityAssessment).order_by(QualityAssessment.id.desc()).limit(30).all()
+    q = db.query(QualityAssessment)
+    if user:
+        if user.get("role") != "admin":
+            q = q.filter(QualityAssessment.user_id == user["id"])
+    else:
+        q = q.filter(QualityAssessment.user_id.is_(None))
+    rows = q.order_by(QualityAssessment.id.desc()).limit(30).all()
     return [
         {
             "id": r.id,

@@ -216,6 +216,58 @@ def _estimate_mc_lcr(spectrum: np.ndarray) -> Tuple[float, float]:
     return mc, lcr
 
 
+def _calibrate_mc_lcr_with_crop(
+    spectrum: np.ndarray,
+    crop: str,
+    rgb_mean: np.ndarray,
+    texture_var: float,
+) -> Tuple[float, float]:
+    """
+    Calibrate Agro-HSR 680 nm / 970 nm spectral indicators against crop biochemical
+    priors and residue RGB chromaticity when the laboratory `mc_lcr_head.pt` checkpoint
+    is absent. Prevents leaf-canopy NIR saturation from pinning all field images to
+    MC=0.05 and LCR=1.48.
+    """
+    r960 = float(spectrum[WATER_BAND_960_IDX])
+    r980 = float(spectrum[WATER_BAND_980_IDX])
+    try:
+        from scipy.interpolate import CubicSpline
+        i940 = BAND_LIST_NM.index(940)
+        i1000 = BAND_LIST_NM.index(1000)
+        cs = CubicSpline(
+            [940.0, 960.0, 980.0, 1000.0],
+            [float(spectrum[i940]), r960, r980, float(spectrum[i1000])],
+            bc_type="natural",
+        )
+        r970_interp = float(np.clip(cs(970.0), 0.05, 0.96))
+    except Exception:
+        r970_interp = 0.5 * (r960 + r980)
+
+    r680 = float(spectrum[LIGNIN_BAND_680_IDX])
+    r, g, b = float(rgb_mean[0]), float(rgb_mean[1]), float(rgb_mean[2])
+    brightness = 0.299 * r + 0.587 * g + 0.114 * b
+    warmth = float(np.clip(r - b, -0.25, 0.55))
+    # Water dip relative to NIR plateau (940 -> 970) plus pixel darkness/greenness cue
+    nir_940 = float(spectrum[BAND_LIST_NM.index(940)])
+    water_dip = float(np.clip(nir_940 - r970_interp, -0.05, 0.25))
+
+    crop_clean = (crop or "wheat").lower().strip()
+    crop_priors: dict[str, tuple[float, float]] = {
+        "rice": (0.21, 1.18),       # Pale siliceous paddy straw: higher moisture, lower LCR
+        "wheat": (0.14, 1.44),      # Golden wheat straw: drier, moderate-high LCR
+        "maize": (0.16, 1.58),      # Coarse stover: high lignin-to-cellulose
+        "sugarcane": (0.23, 1.42),  # Fibrous trash with residual pith moisture
+        "rice_husk": (0.10, 1.38),  # Low moisture, high silica / moderate lignin
+        "unknown": (0.16, 1.32),
+    }
+    mc_prior, lcr_prior = crop_priors.get(crop_clean, (0.16, 1.32))
+
+    mc = mc_prior + 0.35 * water_dip + 0.16 * (0.52 - brightness) + 0.10 * (g - r)
+    lcr = lcr_prior + 0.45 * (0.62 - r680) + 0.28 * (warmth - 0.12) + 0.18 * (texture_var - 0.12)
+
+    return float(np.clip(mc, 0.08, 0.52)), float(np.clip(lcr, 0.55, 2.40))
+
+
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
@@ -282,7 +334,7 @@ def predict_spectrum(
                 if _regression_model is not None:
                     mc, lcr = _model_predict_mc_lcr(spectrum, device)
                 else:
-                    mc, lcr = _estimate_mc_lcr(spectrum)
+                    mc, lcr = _calibrate_mc_lcr_with_crop(spectrum, crop, rgb_mean, texture_var)
         except Exception:
             pass
 

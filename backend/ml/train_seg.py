@@ -67,6 +67,19 @@ def _synthesize_procedural_straw(size: int = 256) -> tuple[np.ndarray, np.ndarra
     noise = np.random.randint(-14, 15, (size, size, 3), dtype=np.int16)
     bgr = np.clip(bgr.astype(np.int16) + noise, 0, 255).astype(np.uint8)
 
+    # 20% negative foliage / bare soil / stone clutter scenes (zero residue mask)
+    if random.random() < 0.20:
+        for _ in range(random.randint(15, 45)):
+            cx, cy = random.randint(0, size - 1), random.randint(0, size - 1)
+            rad = random.randint(4, 18)
+            col = (
+                random.randint(25, 85),
+                random.randint(75, 165),
+                random.randint(30, 120),
+            )
+            cv2.circle(bgr, (cx, cy), rad, col, -1)
+        return bgr, mask
+
     dense_mat = random.random() < 0.35
     num_fibers = random.randint(260, 520) if dense_mat else random.randint(50, 220)
     for _ in range(num_fibers):
@@ -109,13 +122,13 @@ class ResidueSegmentationDataset:
         for p in self.image_paths:
             name = p.stem
             if name.startswith("crop_residue"):
-                weights.append(2.0)
+                weights.append(2.8)
             elif name.startswith("agri_waste"):
-                weights.append(2.2)
+                weights.append(2.3)
             elif name.startswith("agri_neg"):
-                weights.append(1.4)
+                weights.append(2.4)
             else:
-                weights.append(0.75)
+                weights.append(0.85)
         return weights
 
     def __len__(self):
@@ -288,9 +301,40 @@ def train_and_save(
     scheduler = optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(1, epochs), eta_min=2e-5)
     loss_fn = BCEDiceLoss(bce_weight=0.45)
 
+    def _eval_val() -> tuple[float, float, float, float, float]:
+        model.eval()
+        val_dices, val_ious, aw_dices, neg_dices = [], [], [], []
+        with torch.no_grad():
+            for images, masks, stems in val_loader:
+                images = images.to(device)
+                logits = model(images)
+                preds = (torch.sigmoid(logits) > 0.5).cpu().numpy().astype(np.uint8)
+                tgts = (masks.numpy() > 0.5).astype(np.uint8)
+                for p, t, st in zip(preds, tgts, stems):
+                    d, iou = compute_dice_iou(p[0], t[0])
+                    val_dices.append(d)
+                    val_ious.append(iou)
+                    if st.startswith("agri_waste"):
+                        aw_dices.append(d)
+                    elif st.startswith("agri_neg"):
+                        neg_dices.append(d)
+        mean_dice = float(np.mean(val_dices))
+        mean_iou = float(np.mean(val_ious))
+        aw_dice = float(np.mean(aw_dices)) if aw_dices else mean_dice
+        neg_dice = float(np.mean(neg_dices)) if neg_dices else mean_dice
+        score = 0.45 * mean_dice + 0.40 * aw_dice + 0.15 * neg_dice
+        return score, mean_dice, mean_iou, aw_dice, neg_dice
+
     CHECKPOINT_DIR.mkdir(parents=True, exist_ok=True)
     target_path = CHECKPOINT_DIR / "seg_resnet50.pt"
-    best_dice = -1.0
+    if use_local:
+        best_dice, b_dice, b_iou, b_aw, b_neg = _eval_val()
+        print(
+            f"  Baseline    | val_dice={b_dice:.4f} | val_iou={b_iou:.4f} | agri_waste_dice={b_aw:.4f} | neg_spec={b_neg:.4f} (combined={best_dice:.4f})",
+            flush=True,
+        )
+    else:
+        best_dice = -1.0
 
     for epoch in range(1, epochs + 1):
         t_ep = time.perf_counter()
@@ -316,35 +360,15 @@ def train_and_save(
 
         scheduler.step()
 
-        model.eval()
-        val_dices = []
-        val_ious = []
-        aw_dices = []
-        with torch.no_grad():
-            for images, masks, stems in val_loader:
-                images = images.to(device)
-                logits = model(images)
-                preds = (torch.sigmoid(logits) > 0.5).cpu().numpy().astype(np.uint8)
-                tgts = (masks.numpy() > 0.5).astype(np.uint8)
-                for p, t, st in zip(preds, tgts, stems):
-                    d, iou = compute_dice_iou(p[0], t[0])
-                    val_dices.append(d)
-                    val_ious.append(iou)
-                    if st.startswith("agri_waste"):
-                        aw_dices.append(d)
-
+        score, mean_dice, mean_iou, aw_dice, neg_dice = _eval_val()
         mean_loss = float(np.mean(train_losses))
-        mean_dice = float(np.mean(val_dices))
-        mean_iou = float(np.mean(val_ious))
-        aw_dice = float(np.mean(aw_dices)) if aw_dices else mean_dice
         dt = time.perf_counter() - t_ep
         print(
-            f"  Epoch {epoch:2d}/{epochs} | loss={mean_loss:.4f} | val_dice={mean_dice:.4f} | val_iou={mean_iou:.4f} | agri_waste_dice={aw_dice:.4f} ({dt:.1f}s)",
+            f"  Epoch {epoch:2d}/{epochs} | loss={mean_loss:.4f} | val_dice={mean_dice:.4f} | val_iou={mean_iou:.4f} | agri_waste_dice={aw_dice:.4f} | neg_spec={neg_dice:.4f} ({dt:.1f}s)",
             flush=True,
         )
 
-        # Save if overall weighted quality improves
-        score = 0.55 * aw_dice + 0.45 * mean_dice
+        # Save strictly when warm-start or prior best combined score improves
         if score > best_dice:
             best_dice = score
             scripted = torch.jit.script(model.cpu())

@@ -15,25 +15,15 @@ export interface User {
   updated_at?: string | null;
 }
 
-export interface SavedAccount {
-  id: number;
-  email: string;
-  name: string;
-  role: string;
-  lastUsedAt: string;
-}
-
 export interface AuthContextType {
   user: User | null;
   token: string | null;
   loading: boolean;
-  savedAccounts: SavedAccount[];
   login: (email: string, password: string) => Promise<void>;
   adminLogin: (email: string, password: string) => Promise<void>;
   register: (name: string, email: string, password: string, region?: string, phone?: string) => Promise<void>;
   logout: () => void;
   updateLocalUser: (nextUser: User) => void;
-  removeSavedAccount: (email: string) => void;
 }
 
 export const AuthContext = createContext<AuthContextType | null>(null);

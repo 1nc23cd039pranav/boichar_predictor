@@ -67,7 +67,8 @@ export const QualityPage: React.FC = () => {
 
   const loadRecords = async () => {
     try {
-      const res = await fetch(`${API_BASE}/api/quality`);
+      const headers: HeadersInit = token ? { Authorization: `Bearer ${token}` } : {};
+      const res = await fetch(`${API_BASE}/api/quality`, { cache: 'no-store', headers });
       if (res.ok) setRecords((await res.json()) as QualityRecord[]);
     } catch {
       // ignore offline
@@ -76,7 +77,8 @@ export const QualityPage: React.FC = () => {
 
   useEffect(() => {
     let active = true;
-    fetch(`${API_BASE}/api/quality`)
+    const headers: HeadersInit = token ? { Authorization: `Bearer ${token}` } : {};
+    fetch(`${API_BASE}/api/quality`, { cache: 'no-store', headers })
       .then((res) => (res.ok ? (res.json() as Promise<QualityRecord[]>) : []))
       .then((rows) => {
         if (active && Array.isArray(rows)) setRecords(rows);
@@ -85,7 +87,7 @@ export const QualityPage: React.FC = () => {
     return () => {
       active = false;
     };
-  }, []);
+  }, [token]);
 
   const handleEstimate = async (e: React.FormEvent) => {
     e.preventDefault();

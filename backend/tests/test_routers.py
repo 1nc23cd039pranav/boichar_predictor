@@ -126,45 +126,9 @@ def test_dashboard_and_paginated_analyses():
     assert pag["page"] == 1
 
 
-def test_chat_returns_cited_response_and_propagates_503(monkeypatch):
-    import app.routers.chat as chat_mod
-    from app.services.gemini_client import GeminiUnavailableError
-
-    captured_prompts = []
-
-    def _fake_chat_gen(contents, **kwargs):
-        captured_prompts.append(contents)
-        last_text = contents[-1].parts[0].text
-        return (f"Live tailored answer for: {last_text[:45]}", "gemini-3.8-flash")
-
-    monkeypatch.setattr(chat_mod, "generate_gemini_content", _fake_chat_gen)
-    res = client.post(
-        "/api/chat",
-        json={
-            "message": "What does LCR above 1.4 mean for biochar nitrogen and legumes?",
-            "history": [
-                {"role": "user", "content": "Hello"},
-                {"role": "assistant", "content": "Hi farmer!"},
-            ],
-            "analysis_context": {"crop": "wheat", "detected_crop_variety": "Wheat Straw", "lcr": 1.6},
-        },
-    )
-    assert res.status_code == 200
-    data = res.json()
-    assert data["ai_generated"] is True
-    assert data["model_used"] == "gemini-3.8-flash"
-    assert len(data["response"]) > 20
-    assert isinstance(data["citations"], list)
-    assert len(data["citations"]) >= 1
-    # History (2) + final turn (1) forwarded
-    assert len(captured_prompts[0]) == 3
-
-    def _fail_chat_gen(*args, **kwargs):
-        raise GeminiUnavailableError("simulated outage")
-
-    monkeypatch.setattr(chat_mod, "generate_gemini_content", _fail_chat_gen)
-    fail_res = client.post("/api/chat", json={"message": "Explain biochar temperature"})
-    assert fail_res.status_code == 503
+def test_assistant_endpoint_removed():
+    res = client.post("/api/chat", json={"message": "Hello"})
+    assert res.status_code in (404, 405)
 
 
 def test_analyze_extended_crop_types_and_exif_stripping():
@@ -446,3 +410,25 @@ def test_lab_ml_predict_biochar_and_spectral_research_metrics():
     assert body["source_type"] == "ml_predicted"
     assert body["lab_ml_ready"] is True
     assert len(body["feature_attributions"]) >= 4
+
+
+def test_farmer_dashboard_and_my_history_isolated():
+    f1_email = f"dash1_{uuid.uuid4().hex[:8]}@example.com"
+    f2_email = f"dash2_{uuid.uuid4().hex[:8]}@example.com"
+    r1 = client.post("/api/auth/register", json={"email": f1_email, "password": "secret123", "name": "D Farmer 1", "region": "Punjab"})
+    r2 = client.post("/api/auth/register", json={"email": f2_email, "password": "secret123", "name": "D Farmer 2", "region": "Bihar"})
+    tok1 = r1.json()["access_token"]
+    tok2 = r2.json()["access_token"]
+
+    assert client.post("/api/biomass", headers={"Authorization": f"Bearer {tok1}"}, json={"crop_type": "wheat", "field_area_ha": 1.5}).status_code == 200
+    assert client.post("/api/carbon-impact", headers={"Authorization": f"Bearer {tok1}"}, json={"crop_type": "wheat", "dry_biomass_kg": 500.0}).status_code == 200
+
+    d1 = client.get("/api/dashboard-stats", headers={"Authorization": f"Bearer {tok1}"}).json()
+    d2 = client.get("/api/dashboard-stats", headers={"Authorization": f"Bearer {tok2}"}).json()
+    h1 = client.get("/api/my-history", headers={"Authorization": f"Bearer {tok1}"}).json()
+    h2 = client.get("/api/my-history", headers={"Authorization": f"Bearer {tok2}"}).json()
+
+    assert d1["activity_counts"]["total"] >= 2
+    assert h1["total"] >= 2
+    assert d2["activity_counts"]["total"] == 0
+    assert h2["total"] == 0

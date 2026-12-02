@@ -28,6 +28,7 @@ except (ImportError, OSError) as exc:
 from app.config import CHECKPOINT_DIR, GLOBAL_SEED
 
 SEG_CHECKPOINT = CHECKPOINT_DIR / "seg_resnet50.pt"
+SEG_FP16_CHECKPOINT = CHECKPOINT_DIR / "seg_resnet50_fp16.pt"
 
 
 # ---------------------------------------------------------------------------
@@ -36,28 +37,33 @@ SEG_CHECKPOINT = CHECKPOINT_DIR / "seg_resnet50.pt"
 
 def _heuristic_mask(bgr: np.ndarray) -> np.ndarray:
     """
-    Colour-and-texture heuristic residue mask.
+    Multi-feature colour-and-texture heuristic residue mask (used only when
+    no trained ResNet-50 U-Net weights are mounted in the container).
 
-    Residue (dry crop straw) tends to be yellowish-tan and low-saturation
-    compared with green vegetation and dark soil.
-
+    Combines:
+      1. Warm straw HSV range (dry golden, tan, pale beige stubble)
+      2. CIE LAB warm yellow-brown bias (b* > 128 and b* >= a* - 2)
+      3. Green live-vegetation exclusion (excess green check) & dark-mud floor
     Returns a binary uint8 mask (255 = residue, 0 = background).
     """
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
     h, s, v = cv2.split(hsv)
+    lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB)
+    _, a_ch, b_ch = cv2.split(lab)
 
-    # Yellow / tan / straw hue range:  10° – 35° (HSV 0-180 scale)
-    hue_mask = cv2.inRange(h, 10, 35)
-    # Moderate saturation and brightness – exclude very dark soil
-    sat_mask = (s > 30) & (s < 180)
-    val_mask = v > 60
+    # Suppress bright lush green live leaves (excess green in BGR)
+    b_pix, g_pix, r_pix = cv2.split(bgr.astype(np.int16))
+    not_live_green = (2 * g_pix - r_pix - b_pix) < 28
 
-    residue = (hue_mask > 0) & sat_mask & val_mask
+    # Dry golden/tan/pale straw in HSV or CIE LAB warm biomass channel
+    hsv_straw = (h >= 8) & (h <= 38) & (s >= 22) & (s <= 195) & (v >= 55)
+    lab_straw = (b_ch >= 130) & (b_ch.astype(np.int16) - a_ch.astype(np.int16) >= 3) & (v >= 65)
 
-    # Morphological cleaning (3x3 preserves fine straw fibers)
-    kernel  = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
-    cleaned = cv2.morphologyEx(residue.astype(np.uint8), cv2.MORPH_OPEN,  kernel)
-    cleaned = cv2.morphologyEx(cleaned,                  cv2.MORPH_CLOSE, kernel)
+    residue = (hsv_straw | lab_straw) & not_live_green
+
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+    cleaned = cv2.morphologyEx(residue.astype(np.uint8), cv2.MORPH_OPEN, kernel)
+    cleaned = cv2.morphologyEx(cleaned, cv2.MORPH_CLOSE, kernel)
 
     return cleaned * 255
 
@@ -87,18 +93,21 @@ def _load_model(device: str) -> Optional[object]:
     global _loaded_model, _loaded_device
     if not TORCH_AVAILABLE:
         return None
-    if not SEG_CHECKPOINT.exists():
-        return None
     if _loaded_model is not None and _loaded_device == device:
         return _loaded_model
-    try:
-        model = torch.jit.load(str(SEG_CHECKPOINT), map_location=device)
-        model.eval()
-        _loaded_model = model
-        _loaded_device = device
-        return model
-    except Exception:
-        return None
+    for ckpt_path in (SEG_CHECKPOINT, SEG_FP16_CHECKPOINT):
+        if not ckpt_path.exists():
+            continue
+        try:
+            model = torch.jit.load(str(ckpt_path), map_location=device)
+            model.eval()
+            _loaded_model = model
+            _loaded_device = device
+            return model
+        except Exception as exc:
+            import logging
+            logging.getLogger(__name__).warning("Failed to load segmentation checkpoint %s: %s", ckpt_path.name, exc)
+    return None
 
 
 def _model_predict(model, bgr: np.ndarray, device: str) -> np.ndarray:

@@ -5,12 +5,17 @@ process emissions, and net climate benefit vs. burning.
 """
 from __future__ import annotations
 
+import json
 from typing import Optional
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
 
 from app.config import BIOCHAR_CARBON_FRACTION, STABLE_CARBON_FRACTION
+from app.db.database import get_db, init_db
+from app.db.models import CarbonAssessment
+from app.routers.auth import get_current_user
 
 router = APIRouter(prefix="/api", tags=["Carbon"])
 
@@ -57,7 +62,11 @@ class CarbonResponse(BaseModel):
 
 
 @router.post("/carbon-impact", response_model=CarbonResponse, summary="Carbon impact calculation")
-def calculate_carbon_impact(req: CarbonRequest):
+def calculate_carbon_impact(
+    req: CarbonRequest,
+    db: Session = Depends(get_db),
+    user: Optional[dict] = Depends(get_current_user),
+):
     crop = req.crop_type.lower() if req.crop_type.lower() in BURNING_EF else "unknown"
     ef = BURNING_EF[crop]
 
@@ -81,7 +90,7 @@ def calculate_carbon_impact(req: CarbonRequest):
     carbon_low = carbon_value * 0.6
     carbon_high = carbon_value * 1.4
 
-    return CarbonResponse(
+    resp = CarbonResponse(
         burning_co2e_kg=round(burning_co2e, 2),
         burning_pm25_g=round(burning_pm25_g, 1),
         burning_bc_g=round(burning_bc_g, 2),
@@ -98,3 +107,15 @@ def calculate_carbon_impact(req: CarbonRequest):
         biochar_yield_kg=round(biochar_kg, 2),
         biochar_carbon_kg=round(biochar_c, 2),
     )
+    init_db()
+    rec = CarbonAssessment(
+        user_id=user["id"] if user else None,
+        crop_type=crop,
+        dry_biomass_kg=round(dm, 2),
+        stored_co2e_kg=resp.biochar_sequestered_co2e_kg,
+        net_avoided_co2e_kg=resp.net_avoided_co2e_kg,
+        payload_json=json.dumps(resp.model_dump()),
+    )
+    db.add(rec)
+    db.commit()
+    return resp

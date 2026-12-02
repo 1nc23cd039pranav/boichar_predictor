@@ -18,7 +18,7 @@ const FEATURES: FeatureItem[] = [
   { icon: '🔥', title: 'Biochar Yield & Uncertainty', desc: 'Monte Carlo pyrolysis yield ranges (P10–P90) with clear methodology disclosures.', link: '/analyze' },
   { icon: '🗺️', title: 'Field Registry & Map', desc: 'Track verified farmer plots and regional residue biochar hotspots.', link: '/map' },
   { icon: '🌍', title: 'Carbon Impact', desc: 'Compare pyrolysis carbon sequestration against open-field burning emissions.', link: '/carbon' },
-  { icon: '🤖', title: 'AI Assistant', desc: 'Explore agronomic rotation guidance and biochar science interactively.', link: '/assistant' },
+  { icon: '⚙️', title: 'Pyrolysis Optimizer', desc: 'Find balanced temperature and residence targets for biochar yield and stability.', link: '/optimizer' },
 ];
 
 const CROPS = ['Wheat Straw', 'Rice Straw', 'Maize Stover', 'Sugarcane Trash', 'Rice Husk'];

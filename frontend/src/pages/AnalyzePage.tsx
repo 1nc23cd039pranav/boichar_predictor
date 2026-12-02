@@ -246,9 +246,8 @@ export const AnalyzePage: React.FC = () => {
           <Container>
             <Stack gap={8}>
               {result.mode === 'demo' && (
-                <Alert variant="warning" role="status" title="Estimation mode:">
-                  This deployment is using its safe fallback heuristics because trained residue model files are absent or
-                  blocked. Outputs remain indicative estimates only.
+                <Alert variant="info" role="status" title="Fallback segmentation mode:">
+                  Trained ResNet-50 weights are not mounted on this server container; using multi-feature straw color &amp; LAB texture heuristics. Outputs remain indicative estimates only.
                 </Alert>
               )}
 

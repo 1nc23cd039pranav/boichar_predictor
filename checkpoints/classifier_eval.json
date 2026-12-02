@@ -1,7 +1,7 @@
 {
-  "model": "EfficientNet-B0",
-  "version": "efficientnet-b0-agriwaste-20261124",
-  "dataset": "Roboflow Agriculture Waste Valorization (CC BY 4.0) \u2014 cropped residue patches",
+  "model": "EfficientNet-B0 (224x224 Multi-Scale + Flip TTA)",
+  "version": "efficientnet-b0-multiscale-20261202",
+  "dataset": "Roboflow Agriculture Waste Valorization (CC BY 4.0) \u2014 pure agronomic residue full scenes + context ROIs",
   "classes": [
     "rice_straw",
     "wheat_straw",
@@ -10,74 +10,135 @@
     "rice_husk",
     "other_residue"
   ],
-  "splits": {
-    "train": 985,
-    "val": 166,
-    "test": 152
+  "source_groups": {
+    "train": 534,
+    "val": 105,
+    "test": 118
   },
-  "confidence_threshold": 0.45,
+  "splits": {
+    "train": 2094,
+    "val": 309,
+    "test": 373
+  },
+  "confidence_threshold": 0.42,
   "test_metrics": {
-    "accuracy": 0.9211,
-    "macro_precision": 0.8473,
-    "macro_recall": 0.9211,
-    "macro_f1": 0.8725,
-    "mean_top_confidence": 0.8694
+    "accuracy": 0.9383,
+    "macro_precision": 0.8913,
+    "macro_recall": 0.9048,
+    "macro_f1": 0.8848,
+    "mean_top_confidence": 0.8756
+  },
+  "full_scene_test_metrics": {
+    "n_images": 118,
+    "accuracy": 0.9746,
+    "macro_f1": 0.9593,
+    "per_class": {
+      "rice_straw": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 15.0
+      },
+      "wheat_straw": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 19.0
+      },
+      "maize_stover": {
+        "precision": 0.9545454545454546,
+        "recall": 0.9767441860465116,
+        "f1-score": 0.9655172413793104,
+        "support": 43.0
+      },
+      "sugarcane_trash": {
+        "precision": 0.875,
+        "recall": 1.0,
+        "f1-score": 0.9333333333333333,
+        "support": 7.0
+      },
+      "rice_husk": {
+        "precision": 1.0,
+        "recall": 0.75,
+        "f1-score": 0.8571428571428571,
+        "support": 8.0
+      },
+      "other_residue": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1-score": 1.0,
+        "support": 26.0
+      },
+      "accuracy": 0.9745762711864406,
+      "macro avg": {
+        "precision": 0.9715909090909092,
+        "recall": 0.9544573643410853,
+        "f1-score": 0.9593322386425834,
+        "support": 118.0
+      },
+      "weighted avg": {
+        "precision": 0.9760208012326657,
+        "recall": 0.9745762711864406,
+        "f1-score": 0.9737942166931063,
+        "support": 118.0
+      }
+    }
   },
   "per_class": {
     "rice_straw": {
-      "precision": 0.967741935483871,
-      "recall": 1.0,
-      "f1-score": 0.9836065573770492,
-      "support": 30.0
+      "precision": 0.9230769230769231,
+      "recall": 0.96,
+      "f1-score": 0.9411764705882353,
+      "support": 50.0
     },
     "wheat_straw": {
-      "precision": 1.0,
-      "recall": 0.9555555555555556,
-      "f1-score": 0.9772727272727273,
-      "support": 45.0
+      "precision": 0.9629629629629629,
+      "recall": 0.9811320754716981,
+      "f1-score": 0.9719626168224299,
+      "support": 53.0
     },
     "maize_stover": {
-      "precision": 0.92,
-      "recall": 0.7931034482758621,
-      "f1-score": 0.8518518518518519,
-      "support": 29.0
+      "precision": 0.9790209790209791,
+      "recall": 0.9523809523809523,
+      "f1-score": 0.9655172413793104,
+      "support": 147.0
     },
     "sugarcane_trash": {
-      "precision": 0.75,
+      "precision": 0.6206896551724138,
       "recall": 1.0,
-      "f1-score": 0.8571428571428571,
-      "support": 3.0
+      "f1-score": 0.7659574468085106,
+      "support": 18.0
     },
     "rice_husk": {
-      "precision": 0.5,
-      "recall": 0.8571428571428571,
-      "f1-score": 0.631578947368421,
-      "support": 7.0
+      "precision": 0.875,
+      "recall": 0.56,
+      "f1-score": 0.6829268292682927,
+      "support": 25.0
     },
     "other_residue": {
-      "precision": 0.9459459459459459,
-      "recall": 0.9210526315789473,
-      "f1-score": 0.9333333333333333,
-      "support": 38.0
+      "precision": 0.9873417721518988,
+      "recall": 0.975,
+      "f1-score": 0.9811320754716981,
+      "support": 80.0
     },
-    "accuracy": 0.9210526315789473,
+    "accuracy": 0.938337801608579,
     "macro avg": {
-      "precision": 0.847281313571636,
-      "recall": 0.9211424154255369,
-      "f1-score": 0.8724643790577066,
-      "support": 152.0
+      "precision": 0.8913487153975296,
+      "recall": 0.904752171308775,
+      "f1-score": 0.8847787800564128,
+      "support": 373.0
     },
     "weighted avg": {
-      "precision": 0.9368960790161979,
-      "recall": 0.9210526315789473,
-      "f1-score": 0.9253179014602769,
-      "support": 152.0
+      "precision": 0.9467606505957707,
+      "recall": 0.938337801608579,
+      "f1-score": 0.9379486528572534,
+      "support": 373.0
     }
   },
   "confusion_matrix": [
     [
-      30,
-      0,
+      48,
+      2,
       0,
       0,
       0,
@@ -85,44 +146,44 @@
     ],
     [
       0,
-      43,
+      52,
       0,
+      1,
       0,
+      0
+    ],
+    [
+      2,
+      0,
+      140,
+      3,
       2,
       0
     ],
     [
       0,
       0,
-      23,
-      1,
-      3,
-      2
-    ],
-    [
       0,
-      0,
-      0,
-      3,
+      18,
       0,
       0
     ],
     [
       0,
       0,
-      1,
-      0,
-      6,
-      0
+      3,
+      7,
+      14,
+      1
     ],
     [
-      1,
+      2,
       0,
-      1,
       0,
-      1,
-      35
+      0,
+      0,
+      78
     ]
   ],
-  "evaluated_at": "2026-11-24T18:29:35.825785+00:00"
+  "evaluated_at": "2026-12-02T16:25:45.303762+00:00"
 }

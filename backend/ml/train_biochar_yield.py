@@ -100,16 +100,21 @@ def run_training() -> dict:
     )
 
     from xgboost import XGBRegressor
+    from sklearn.ensemble import ExtraTreesRegressor
+
     candidates = {
         "linear_regression": LinearRegression(),
-        "random_forest": RandomForestRegressor(n_estimators=250, min_samples_leaf=2, random_state=42, n_jobs=-1),
+        "random_forest": RandomForestRegressor(n_estimators=320, min_samples_leaf=2, random_state=42, n_jobs=-1),
+        "extra_trees": ExtraTreesRegressor(n_estimators=400, min_samples_leaf=2, random_state=42, n_jobs=-1),
         "xgboost": XGBRegressor(
-            n_estimators=350,
-            max_depth=5,
-            learning_rate=0.05,
+            n_estimators=550,
+            max_depth=6,
+            learning_rate=0.035,
+            min_child_weight=2,
             subsample=0.85,
             colsample_bytree=0.85,
-            reg_lambda=1.5,
+            reg_alpha=0.2,
+            reg_lambda=1.2,
             random_state=42,
         ),
     }

@@ -61,7 +61,6 @@ from app.routers.auth import get_current_user
 from app.routers import biomass as biomass_router
 from app.routers import dashboard as dashboard_router
 from app.routers import carbon as carbon_router
-from app.routers import chat as chat_router
 from app.routers import vision as vision_router
 from app.routers import modeling as modeling_router
 from app.routers import fields as fields_router
@@ -111,6 +110,11 @@ async def lifespan(app: FastAPI):
     init_db()
     check_db_health()
     seed_admin_if_missing()
+    try:
+        from app.services.checkpoint_sync import ensure_checkpoints_available
+        ensure_checkpoints_available()
+    except Exception as exc:
+        logger.warning("Checkpoint sync skipped: %s", exc)
     # Warm-up: pre-load segmentation + spectral models at startup so the
     # first real request does not pay the cold-start penalty.
     try:
@@ -149,7 +153,6 @@ app.include_router(auth_router.router)
 app.include_router(biomass_router.router)
 app.include_router(dashboard_router.router)
 app.include_router(carbon_router.router)
-app.include_router(chat_router.router)
 app.include_router(vision_router.router)
 app.include_router(modeling_router.router)
 app.include_router(fields_router.router)
@@ -240,9 +243,12 @@ async def model_info():
 
 @app.get("/api/analyses", response_model=list[AnalysisLog], tags=["Analysis"])
 async def analyses(limit: int = 50, user: Optional[dict] = Depends(get_current_user)):
-    """Return recent analysis logs scoped to authenticated user when signed in."""
-    uid = user["id"] if (user and user.get("role") == "farmer") else None
-    return list_analyses(limit, user_id=uid)
+    """Return analysis logs strictly scoped to the authenticated user (or anonymous session logs when logged out)."""
+    if user and user.get("role") == "admin":
+        return list_analyses(limit)
+    if user:
+        return list_analyses(limit, user_id=user["id"])
+    return list_analyses(limit, anonymous_only=True)
 
 
 @app.post("/api/analyze", response_model=AnalysisResponse, tags=["Analysis"])
@@ -296,21 +302,6 @@ async def analyze(
     # typical smartphone photos (4 MP → ~1 MP).
     bgr = _resize_for_pipeline(bgr)
 
-    # ---- Stage 0: Automatic Crop Variety & Residue Vision Detection ----
-    vision_out = auto_detect_crop_and_residue(bgr, explicit_crop=explicit_crop)
-    crop_enum: CropType = vision_out["crop"]
-    crop_str = crop_enum.value
-    detected_variety = vision_out["detected_crop_variety"]
-    residue_type = vision_out["residue_type"]
-    det_conf = vision_out["detection_confidence"]
-    det_source = vision_out["detection_source"]
-    is_crop_image = vision_out["is_crop_image"]
-    visual_condition = vision_out["visual_condition"]
-    non_crop_warning = vision_out["non_crop_warning"]
-
-    base_h = HEIGHT_DEFAULTS.get(crop_str, DEFAULT_HEIGHT_M)
-    h_stubble = stubble_height or base_h
-
     # ---- Stage 1: Calibration ----
     t1 = time.perf_counter()
     cal_out = detect_and_calibrate(bgr)
@@ -341,6 +332,25 @@ async def analyze(
         model_used=seg_out["model_used"],
         mode=RunMode(seg_out["mode"]),
     )
+
+    # ---- Stage 2b: Automatic Crop Variety & Residue Vision Detection (ROI + color-calibrated) ----
+    vision_out = auto_detect_crop_and_residue(
+        field_image,
+        explicit_crop=explicit_crop,
+        residue_mask=seg_out["mask"],
+    )
+    crop_enum: CropType = vision_out["crop"]
+    crop_str = crop_enum.value
+    detected_variety = vision_out["detected_crop_variety"]
+    residue_type = vision_out["residue_type"]
+    det_conf = vision_out["detection_confidence"]
+    det_source = vision_out["detection_source"]
+    is_crop_image = vision_out["is_crop_image"]
+    visual_condition = vision_out["visual_condition"]
+    non_crop_warning = vision_out["non_crop_warning"]
+
+    base_h = HEIGHT_DEFAULTS.get(crop_str, DEFAULT_HEIGHT_M)
+    h_stubble = stubble_height or base_h
 
     cls_summary: Optional[ClassificationSummary] = None
     cls_raw = vision_out.get("classification")

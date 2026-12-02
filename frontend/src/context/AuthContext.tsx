@@ -1,13 +1,12 @@
 /**
- * AuthContext.tsx - Persistent authentication + device-remembered user IDs/accounts.
+ * AuthContext.tsx - Persistent database-backed authentication context.
  */
 import React, { useCallback, useEffect, useState } from 'react';
 import { API_BASE } from '../api/api';
-import { AuthContext, type SavedAccount, type User } from './authContextDef';
+import { AuthContext, type User } from './authContextDef';
 
 const TOKEN_KEY = 'agri_token';
 const USER_KEY = 'agri_user';
-const SAVED_ACCOUNTS_KEY = 'agri_saved_accounts';
 
 function readStoredToken(): string | null {
   try {
@@ -26,34 +25,19 @@ function readStoredUser(): User | null {
   }
 }
 
-function readSavedAccounts(): SavedAccount[] {
-  try {
-    const raw = localStorage.getItem(SAVED_ACCOUNTS_KEY);
-    const parsed = raw ? (JSON.parse(raw) as SavedAccount[]) : [];
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-function upsertSavedAccount(list: SavedAccount[], u: User): SavedAccount[] {
-  const cleanEmail = u.email.trim().toLowerCase();
-  const next: SavedAccount = {
-    id: u.id,
-    email: cleanEmail,
-    name: u.name,
-    role: u.role,
-    lastUsedAt: new Date().toISOString(),
-  };
-  const filtered = list.filter((item) => item.email.toLowerCase() !== cleanEmail);
-  return [next, ...filtered].slice(0, 8);
-}
-
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [token, setToken] = useState<string | null>(readStoredToken);
   const [user, setUser] = useState<User | null>(readStoredUser);
-  const [savedAccounts, setSavedAccounts] = useState<SavedAccount[]>(readSavedAccounts);
   const loading = false;
+
+  // Ensure legacy device-saved account records are removed from browser storage
+  useEffect(() => {
+    try {
+      localStorage.removeItem('agri_saved_accounts');
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
 
   const rememberUser = useCallback((nextUser: User, nextToken: string) => {
     setToken(nextToken);
@@ -64,15 +48,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // ignore storage quota errors
     }
-    setSavedAccounts((prev) => {
-      const updated = upsertSavedAccount(prev, nextUser);
-      try {
-        localStorage.setItem(SAVED_ACCOUNTS_KEY, JSON.stringify(updated));
-      } catch {
-        // ignore storage quota errors
-      }
-      return updated;
-    });
   }, []);
 
   // Reconcile stored session cleanly with backend on mount without discarding saved user IDs
@@ -190,28 +165,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // ignore
     }
-    setSavedAccounts((prev) => {
-      const updated = upsertSavedAccount(prev, nextUser);
-      try {
-        localStorage.setItem(SAVED_ACCOUNTS_KEY, JSON.stringify(updated));
-      } catch {
-        // ignore
-      }
-      return updated;
-    });
-  }, []);
-
-  const removeSavedAccount = useCallback((email: string) => {
-    const clean = email.trim().toLowerCase();
-    setSavedAccounts((prev) => {
-      const updated = prev.filter((item) => item.email.toLowerCase() !== clean);
-      try {
-        localStorage.setItem(SAVED_ACCOUNTS_KEY, JSON.stringify(updated));
-      } catch {
-        // ignore
-      }
-      return updated;
-    });
   }, []);
 
   return (
@@ -220,13 +173,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         user,
         token,
         loading,
-        savedAccounts,
         login,
         adminLogin,
         register,
         logout,
         updateLocalUser,
-        removeSavedAccount,
       }}
     >
       {children}

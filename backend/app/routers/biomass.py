@@ -5,9 +5,15 @@ All outputs are estimates — clearly labeled.
 """
 from __future__ import annotations
 
-from fastapi import APIRouter
+import json
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
 from typing import Optional
+
+from app.db.database import get_db, init_db
+from app.db.models import BiomassRecord
+from app.routers.auth import get_current_user
 
 router = APIRouter(prefix="/api", tags=["Biomass"])
 
@@ -66,7 +72,11 @@ class BiomassResponse(BaseModel):
 
 
 @router.post("/biomass", response_model=BiomassResponse, summary="Estimate field biomass")
-def estimate_biomass(req: BiomassRequest):
+def estimate_biomass(
+    req: BiomassRequest,
+    db: Session = Depends(get_db),
+    user: Optional[dict] = Depends(get_current_user),
+):
     crop = req.crop_type.lower() if req.crop_type.lower() in RPR_TABLE else "unknown"
     params = RPR_TABLE[crop]
 
@@ -104,7 +114,7 @@ def estimate_biomass(req: BiomassRequest):
         hv = params["heat_value_mj_kg"]
         energy_gj = round(collectable * 1000 * hv / 1000, 2)  # GJ
 
-    return BiomassResponse(
+    resp = BiomassResponse(
         crop_type=crop,
         field_area_ha=req.field_area_ha,
         crop_yield_t_ha=round(crop_yield, 2),
@@ -124,3 +134,16 @@ def estimate_biomass(req: BiomassRequest):
         collectable_high_t=round(coll_high, 3),
         moisture_source=moisture_source,
     )
+    init_db()
+    rec = BiomassRecord(
+        user_id=user["id"] if user else None,
+        crop_type=crop,
+        field_area_ha=req.field_area_ha,
+        fresh_biomass_t=resp.fresh_biomass_t,
+        dry_biomass_t=resp.dry_biomass_t,
+        collectable_dry_t=resp.collectable_dry_t,
+        payload_json=json.dumps(resp.model_dump()),
+    )
+    db.add(rec)
+    db.commit()
+    return resp

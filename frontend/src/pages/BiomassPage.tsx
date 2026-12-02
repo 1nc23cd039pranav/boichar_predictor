@@ -4,6 +4,7 @@
 import React, { useState } from 'react';
 import toast from 'react-hot-toast';
 import { API_BASE } from '../api/api';
+import { useAuth } from '../context/useAuth';
 import { Container } from '../components/layout/Container';
 import { PageHeader } from '../components/layout/PageHeader';
 import { Card } from '../components/ui/Card';
@@ -41,6 +42,7 @@ const CROP_OPTIONS = [
 ];
 
 export const BiomassPage: React.FC = () => {
+  const { token } = useAuth();
   const [crop, setCrop] = useState('wheat');
   const [area, setArea] = useState('1');
   const [yieldTha, setYieldTha] = useState('');
@@ -54,9 +56,11 @@ export const BiomassPage: React.FC = () => {
     e.preventDefault();
     setLoading(true);
     try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (token) headers.Authorization = `Bearer ${token}`;
       const res = await fetch(`${API_BASE}/api/biomass`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           crop_type: crop,
           field_area_ha: parseFloat(area),

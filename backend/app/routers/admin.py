@@ -31,6 +31,10 @@ from app.db.models import (
     AdminSetting,
     AnalysisRecord,
     AuditLogEntry,
+    BiomassRecord,
+    CarbonAssessment,
+    ChatConversation,
+    EconomicAssessment,
     FieldRecord,
     OptimizationRun,
     PyrolysisSimulation,
@@ -533,7 +537,18 @@ def _delete_farmer_impl(farmer_id: int, admin_user: dict, db: Session) -> dict:
         raise HTTPException(status_code=403, detail="Administrator accounts cannot be deleted here.")
 
     target_email = u.email
-    for model_cls in (AnalysisRecord, FieldRecord, PyrolysisSimulation, OptimizationRun, QualityAssessment, AuditLogEntry):
+    for model_cls in (
+        AnalysisRecord,
+        FieldRecord,
+        BiomassRecord,
+        CarbonAssessment,
+        ChatConversation,
+        EconomicAssessment,
+        PyrolysisSimulation,
+        OptimizationRun,
+        QualityAssessment,
+        AuditLogEntry,
+    ):
         db.query(model_cls).filter(model_cls.user_id == farmer_id).update(
             {model_cls.user_id: None}, synchronize_session=False
         )
@@ -795,9 +810,19 @@ def research_metrics():
 
 
 @router.get("/reports/csv", summary="Phase 14: Export analysis logs as CSV")
-def export_analyses_csv(db: Session = Depends(get_db)):
+def export_analyses_csv(
+    user: Optional[dict] = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     init_db()
-    rows = db.query(AnalysisRecord).order_by(AnalysisRecord.id.desc()).limit(500).all()
+    q = db.query(AnalysisRecord)
+    if user and user.get("role") == "admin":
+        pass
+    elif user:
+        q = q.filter(AnalysisRecord.user_id == user["id"])
+    else:
+        q = q.filter(AnalysisRecord.user_id.is_(None))
+    rows = q.order_by(AnalysisRecord.id.desc()).limit(500).all()
 
     output = io.StringIO()
     writer = csv.writer(output)
@@ -830,6 +855,8 @@ def delete_analysis_log(
     rec = db.query(AnalysisRecord).filter(AnalysisRecord.id == analysis_id).first()
     if not rec:
         raise HTTPException(status_code=404, detail="Analysis log not found")
+    if rec.user_id is not None and (not user or (user["id"] != rec.user_id and user.get("role") != "admin")):
+        raise HTTPException(status_code=403, detail="Not authorized to delete another user's analysis record.")
     db.delete(rec)
     db.commit()
     return {"status": "deleted", "id": analysis_id, "requested_by": user["email"] if user else "anonymous"}

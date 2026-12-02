@@ -5,6 +5,7 @@ import React, { useState } from 'react';
 import toast from 'react-hot-toast';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from 'recharts';
 import { API_BASE } from '../api/api';
+import { useAuth } from '../context/useAuth';
 import { Container } from '../components/layout/Container';
 import { PageHeader } from '../components/layout/PageHeader';
 import { Card } from '../components/ui/Card';
@@ -32,6 +33,7 @@ interface CarbonResult {
 }
 
 export const CarbonPage: React.FC = () => {
+  const { token } = useAuth();
   const [crop, setCrop] = useState('wheat');
   const [biomassKg, setBiomassKg] = useState('1000');
   const [biocharKg, setBiocharKg] = useState('');
@@ -44,9 +46,11 @@ export const CarbonPage: React.FC = () => {
     e.preventDefault();
     setLoading(true);
     try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (token) headers.Authorization = `Bearer ${token}`;
       const res = await fetch(`${API_BASE}/api/carbon-impact`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           crop_type: crop,
           dry_biomass_kg: parseFloat(biomassKg),

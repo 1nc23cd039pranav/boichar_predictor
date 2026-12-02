@@ -66,12 +66,18 @@ def save_analysis(analysis: dict[str, Any], user_id: Optional[int] = None) -> in
         return int(rec.id)
 
 
-def list_analyses(limit: int = 50, user_id: Optional[int] = None) -> list[dict[str, Any]]:
+def list_analyses(
+    limit: int = 50,
+    user_id: Optional[int] = None,
+    anonymous_only: bool = False,
+) -> list[dict[str, Any]]:
     init_db()
     bounded_limit = max(1, min(limit, 100))
     with SessionLocal() as db:
         q = db.query(AnalysisRecord)
         if user_id is not None:
             q = q.filter(AnalysisRecord.user_id == user_id)
+        elif anonymous_only:
+            q = q.filter(AnalysisRecord.user_id.is_(None))
         rows = q.order_by(AnalysisRecord.id.desc()).limit(bounded_limit).all()
     return [_record_to_dict(r) for r in rows]

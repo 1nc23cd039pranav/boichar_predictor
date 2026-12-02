@@ -2,7 +2,7 @@
  * Nav.tsx - Role-aware navbar + mobile drawer:
  *   - Farmers / Visitors see field analysis & agronomic modules.
  *   - On /admin or during an active Admin session, Farmer pages (Analyze, Classify,
- *     Biomass, Carbon, Assistant) are hidden and replaced by a dedicated Admin header.
+ *     Biomass, Carbon) are hidden and replaced by a dedicated Admin header.
  */
 import React, { useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
@@ -22,7 +22,6 @@ const PRIMARY_LINKS: NavItem[] = [
   { to: '/classification', label: 'Classify' },
   { to: '/biomass', label: 'Biomass' },
   { to: '/carbon', label: 'Carbon' },
-  { to: '/assistant', label: 'Assistant' },
 ];
 
 export const Nav: React.FC = () => {

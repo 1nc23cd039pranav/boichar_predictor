@@ -14,14 +14,37 @@ from dotenv import load_dotenv
 # Paths
 # ---------------------------------------------------------------------------
 ROOT_DIR: Path = Path(__file__).resolve().parents[2]
-CHECKPOINT_DIR: Path = ROOT_DIR / "checkpoints"
 DATA_DIR: Path = ROOT_DIR / "data"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def _resolve_checkpoint_dir() -> Path:
+    """Resolve the model checkpoint directory across local, Docker (/checkpoints), and Render layouts."""
+    candidates: list[Path] = []
+    env_dir = os.getenv("CHECKPOINT_DIR", "").strip()
+    if env_dir:
+        p = Path(env_dir)
+        candidates.append(p if p.is_absolute() else (ROOT_DIR / p).resolve())
+    candidates.extend([
+        ROOT_DIR / "checkpoints",
+        Path("/checkpoints"),
+        ROOT_DIR / "backend" / "checkpoints",
+        Path.cwd() / "checkpoints",
+    ])
+    for cand in candidates:
+        if cand.exists() and any(
+            (cand / fn).exists()
+            for fn in ("seg_resnet50.pt", "seg_resnet50_fp16.pt", "residue_classifier.pt", "spectral_gan.pt", "biochar_yield_xgb.joblib")
+        ):
+            return cand
+    return candidates[0]
 
 # ---------------------------------------------------------------------------
 # Load environment BEFORE reading any path/DB/secret variables
 # ---------------------------------------------------------------------------
 load_dotenv(ROOT_DIR / ".env")
+
+CHECKPOINT_DIR: Path = _resolve_checkpoint_dir()
 
 _raw_db_path = os.getenv("DATABASE_PATH", "").strip()
 if _raw_db_path:
@@ -30,8 +53,19 @@ if _raw_db_path:
 else:
     DATABASE_PATH = (DATA_DIR / "analysis.sqlite3").resolve()
 
-GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
-GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
+GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "").strip()
+GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+GEMINI_BASE_URL: str = os.getenv("GEMINI_BASE_URL", "").strip()
+GOOGLE_GENAI_USE_VERTEXAI: str = os.getenv("GOOGLE_GENAI_USE_VERTEXAI", "").strip()
+VERTEXAI_PROJECT: str = os.getenv("VERTEXAI_PROJECT", "").strip()
+VERTEXAI_LOCATION: str = os.getenv("VERTEXAI_LOCATION", "us-central1").strip()
+GROQ_API_KEY: str = os.getenv("GROQ_API_KEY", "").strip()
+OPENROUTER_API_KEY: str = os.getenv("OPENROUTER_API_KEY", "").strip()
+OPENAI_API_KEY: str = os.getenv("OPENAI_API_KEY", "").strip()
+AI_FALLBACK_URL: str = os.getenv("AI_FALLBACK_URL", "").strip()
+AI_FALLBACK_KEY: str = os.getenv("AI_FALLBACK_KEY", "").strip()
+AI_FALLBACK_MODEL: str = os.getenv("AI_FALLBACK_MODEL", "").strip()
+CHECKPOINT_BASE_URL: str = os.getenv("CHECKPOINT_BASE_URL", "").strip()
 CORS_ORIGINS: list[str] = [
     origin.strip()
     for origin in os.getenv(

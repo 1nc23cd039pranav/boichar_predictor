@@ -69,8 +69,8 @@ export const SpectralChart: React.FC<SpectralChartProps> = ({ bands, moisture_co
         </div>
       </div>
 
-      <Alert variant="simulated" role="note">
-        Domain shift applies when Agro-HSR sweet-potato checkpoints or crop-adaptive RGB heuristics are active.
+      <Alert variant="info" role="note">
+        Spectral note: Domain shift applies when Agro-HSR sweet-potato checkpoints or crop-adaptive RGB calibration are active.
       </Alert>
 
       <div style={{ width: '100%', height: 290 }}>

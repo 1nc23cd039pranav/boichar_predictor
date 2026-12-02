@@ -229,10 +229,37 @@ def detect_and_calibrate(
             elapsed_ms=(time.perf_counter() - t0) * 1e3,
         )
 
-    # ---- Warp full image using the inverse of H ----
-    # We want a top-down rectified view of the whole scene, not just the card.
-    warped_full = cv2.warpPerspective(norm, H, (card_w_px, card_h_px))
-    card_warped = warped_full.copy()   # card occupies the full warped region
+    # ---- Crop the rectified reference card itself ----
+    card_warped = cv2.warpPerspective(norm, H, (card_w_px, card_h_px))
+
+    # ---- Warp the ENTIRE scene cleanly (never crop the field down to just the card!) ----
+    img_corners = np.array(
+        [[[0.0, 0.0]], [[float(w_img), 0.0]], [[float(w_img), float(h_img)]], [[0.0, float(h_img)]]],
+        dtype=np.float32,
+    )
+    transformed = cv2.perspectiveTransform(img_corners, H).reshape(-1, 2)
+    min_x, min_y = transformed.min(axis=0)
+    max_x, max_y = transformed.max(axis=0)
+    span_w = float(max_x - min_x)
+    span_h = float(max_y - min_y)
+
+    # Guard against extreme homography blow-up when a skewed background rectangle mimics card AR
+    det_ok = abs(float(np.linalg.det(H[:2, :2]))) > 1e-4
+    if det_ok and 0.25 * w_img <= span_w <= 2.5 * w_img and 0.25 * h_img <= span_h <= 2.5 * h_img:
+        scale = min(1.0, 1400.0 / max(span_w, span_h))
+        out_w = max(w_img // 2, int(round(span_w * scale)))
+        out_h = max(h_img // 2, int(round(span_h * scale)))
+        T_mat = np.array(
+            [
+                [scale, 0.0, -min_x * scale],
+                [0.0, scale, -min_y * scale],
+                [0.0, 0.0, 1.0],
+            ],
+            dtype=np.float64,
+        )
+        warped_full = cv2.warpPerspective(norm, T_mat @ H, (out_w, out_h), borderMode=cv2.BORDER_REPLICATE)
+    else:
+        warped_full = norm.copy()
 
     # ---- Confidence heuristic (ratio of matched inliers) ----
     n_inliers = int(mask.sum()) if mask is not None else 0

@@ -14,14 +14,19 @@
       "r2": 0.5958
     },
     "random_forest": {
-      "mae": 3.2257,
-      "rmse": 5.2501,
-      "r2": 0.8007
+      "mae": 3.2297,
+      "rmse": 5.2516,
+      "r2": 0.8005
+    },
+    "extra_trees": {
+      "mae": 3.0785,
+      "rmse": 5.0263,
+      "r2": 0.8173
     },
     "xgboost": {
-      "mae": 2.7171,
-      "rmse": 4.3873,
-      "r2": 0.8608
+      "mae": 2.6036,
+      "rmse": 4.2917,
+      "r2": 0.8668
     }
   },
   "group_kfold_metrics": {
@@ -31,33 +36,38 @@
       "r2": 0.4171
     },
     "random_forest": {
-      "mae": 5.7184,
-      "rmse": 7.7693,
-      "r2": 0.5634
+      "mae": 5.7,
+      "rmse": 7.7528,
+      "r2": 0.5653
+    },
+    "extra_trees": {
+      "mae": 5.7274,
+      "rmse": 7.6989,
+      "r2": 0.5713
     },
     "xgboost": {
-      "mae": 5.681,
-      "rmse": 7.7286,
-      "r2": 0.568
+      "mae": 5.6423,
+      "rmse": 7.7302,
+      "r2": 0.5678
     }
   },
   "crop_residue_subset": {
     "n_rows": 450,
-    "mae": 2.5598,
-    "rmse": 4.1362,
-    "r2": 0.889
+    "mae": 2.5324,
+    "rmse": 4.0991,
+    "r2": 0.891
   },
   "shap_global_importance": {
-    "temperature_c": 6.6319,
-    "feedstock_type_milk_thistle_seeds": 5.4926,
-    "residence_time_min": 3.4784,
-    "feedstock_type_lignin": 2.9835,
-    "feedstock_type_tomato_peel": 2.2952,
-    "ash_pct": 2.2682,
-    "feedstock_type_tea_waste": 2.0871,
-    "heating_rate_c_min": 1.6255,
-    "feedstock_type_cotton_stalk": 1.5147,
-    "fixed_carbon_pct": 1.3096
+    "temperature_c": 6.6431,
+    "feedstock_type_milk_thistle_seeds": 5.5731,
+    "residence_time_min": 3.688,
+    "feedstock_type_tomato_peel": 2.1724,
+    "ash_pct": 2.0888,
+    "feedstock_type_tea_waste": 2.0307,
+    "heating_rate_c_min": 1.779,
+    "fixed_carbon_pct": 1.0791,
+    "feedstock_type_babool_seed": 1.0696,
+    "feedstock_type_sugarcane_trash": 1.0251
   },
-  "trained_at": "2026-11-26T19:28:06.515706+00:00"
+  "trained_at": "2026-12-02T16:27:11.601684+00:00"
 }

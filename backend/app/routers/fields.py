@@ -44,7 +44,10 @@ def list_fields(db: Session = Depends(get_db), user: Optional[dict] = Depends(ge
     init_db()
     q = db.query(FieldRecord)
     if user:
-        q = q.filter((FieldRecord.user_id == user["id"]) | (FieldRecord.user_id.is_(None)))
+        if user.get("role") != "admin":
+            q = q.filter(FieldRecord.user_id == user["id"])
+    else:
+        q = q.filter(FieldRecord.user_id.is_(None))
     rows = q.order_by(FieldRecord.id.desc()).limit(100).all()
     return [
         {

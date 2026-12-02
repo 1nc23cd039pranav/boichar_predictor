@@ -20,7 +20,6 @@ const DashboardPage = lazy(() => import('./pages/DashboardPage').then((m) => ({ 
 const HistoryPage = lazy(() => import('./pages/HistoryPage').then((m) => ({ default: m.HistoryPage })));
 const BiomassPage = lazy(() => import('./pages/BiomassPage').then((m) => ({ default: m.BiomassPage })));
 const CarbonPage = lazy(() => import('./pages/CarbonPage').then((m) => ({ default: m.CarbonPage })));
-const AssistantPage = lazy(() => import('./pages/AssistantPage').then((m) => ({ default: m.AssistantPage })));
 const OptimizerPage = lazy(() => import('./pages/OptimizerPage').then((m) => ({ default: m.OptimizerPage })));
 const ProfilePage = lazy(() => import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage })));
 const AccuracyPage = lazy(() => import('./pages/AccuracyPage').then((m) => ({ default: m.AccuracyPage })));
@@ -129,7 +128,6 @@ const router = createBrowserRouter([
       },
       { path: 'biomass', element: <BiomassPage /> },
       { path: 'carbon', element: <CarbonPage /> },
-      { path: 'assistant', element: <AssistantPage /> },
       { path: 'optimizer', element: <OptimizerPage /> },
       { path: 'classification', element: <ClassificationPage /> },
       { path: 'detection', element: <DetectionPage /> },

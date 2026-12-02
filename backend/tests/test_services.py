@@ -433,7 +433,7 @@ class TestCropVisionAndSecurity:
         route_paths = set(app.openapi()["paths"].keys())
         assert "/api/economics" not in route_paths
         assert "/api/analyze" in route_paths
-        assert "/api/chat" in route_paths
+        assert "/api/chat" not in route_paths
         assert "/api/admin/login" in route_paths
         assert "/api/admin/farmers" in route_paths
 
@@ -649,3 +649,189 @@ class TestCropVisionAndSecurity:
             if temp_log:
                 db.delete(temp_log)
                 db.commit()
+
+    def test_vertex_express_routing_and_location_error_fallback(self, monkeypatch):
+        import app.config as cfg
+        import app.services.gemini_client as gc
+
+        monkeypatch.setattr(cfg, "GEMINI_API_KEY", "AQ.FakeVertexExpressKey123456789012345678901234567890")
+        monkeypatch.setattr(cfg, "GOOGLE_GENAI_USE_VERTEXAI", "")
+        monkeypatch.setattr(cfg, "GEMINI_BASE_URL", "")
+        monkeypatch.setattr(cfg, "GROQ_API_KEY", "")
+        monkeypatch.setattr(cfg, "OPENROUTER_API_KEY", "")
+        monkeypatch.setattr(cfg, "OPENAI_API_KEY", "")
+        monkeypatch.setattr(cfg, "AI_FALLBACK_URL", "")
+
+        seen_vertex_flags: list[bool] = []
+
+        class _FakeClient:
+            def __init__(self, **kwargs):
+                seen_vertex_flags.append(bool(kwargs.get("vertexai")))
+
+            class models:
+                @staticmethod
+                def generate_content(**kwargs):
+                    raise RuntimeError("400 FAILED_PRECONDITION. {'error': {'code': 400, 'message': 'User location is not supported for the API use.', 'status': 'FAILED_PRECONDITION'}}")
+
+        monkeypatch.setattr(gc.genai, "Client", _FakeClient)
+        import pytest
+        with pytest.raises(gc.GeminiUnavailableError) as exc:
+            gc.generate_gemini_content("test prompt")
+        assert seen_vertex_flags and all(seen_vertex_flags)
+        assert "Vertex AI Express" in str(exc.value)
+        assert "{'error'" not in str(exc.value)
+
+    def test_crop_vision_does_not_false_reject_when_classifier_missing(self, monkeypatch):
+        import app.services.crop_vision as cv_mod
+
+        def _fail_vision(*args, **kwargs):
+            raise cv_mod.GeminiUnavailableError("offline")
+
+        def _missing_ckpt(*args, **kwargs):
+            return {
+                "predicted_category": "unknown",
+                "confidence": 0.0,
+                "is_supported": False,
+                "alternatives": [],
+                "model_version": "untrained-unavailable",
+                "threshold": 0.45,
+                "timestamp": "2026-12-02T00:00:00Z",
+                "note": "missing",
+            }
+
+        monkeypatch.setattr(cv_mod, "generate_gemini_content", _fail_vision)
+        monkeypatch.setattr(cv_mod, "classify_residue", _missing_ckpt)
+
+        # Crisp textured straw-colored image must NOT be rejected just because checkpoint weights are absent
+        rng = np.random.default_rng(7)
+        textured = rng.integers(90, 210, (120, 120, 3), dtype=np.uint8)
+        textured[:, :, 2] = 205
+        textured[:, :, 1] = 185
+        out = cv_mod.auto_detect_crop_and_residue(textured)
+        assert out["is_crop_image"] is True
+        assert out["non_crop_warning"] is None
+        assert out["detection_source"] == "offline_agronomic_cue"
+        assert out["detection_confidence"] >= 0.5
+
+    def test_spectral_calibration_avoids_mc_floor_clamp_and_differentiates_crops(self):
+        from app.services.spectral_gan import predict_spectrum
+        img = np.full((120, 120, 3), (95, 165, 195), dtype=np.uint8)
+        mask = np.full((120, 120), 255, dtype=np.uint8)
+        rice = predict_spectrum(img, mask, crop="rice")
+        maize = predict_spectrum(img, mask, crop="maize")
+        assert 0.08 <= rice["moisture_content"] <= 0.52
+        assert 0.08 <= maize["moisture_content"] <= 0.52
+        assert rice["moisture_content"] > 0.06
+        assert rice["lcr"] < maize["lcr"]
+        assert rice["lcr"] < 1.40
+        assert maize["lcr"] > 1.40
+
+    def test_per_farmer_dashboard_and_history_isolation_across_modules(self):
+        import uuid
+        from app.db.database import SessionLocal, init_db
+        from app.db.models import BiomassRecord, CarbonAssessment, FieldRecord
+        from app.routers.admin import AdminLoginRequest, admin_login, delete_user_by_admin
+        from app.routers.auth import RegisterRequest, register, seed_admin_if_missing
+        from app.routers.biomass import BiomassRequest, estimate_biomass
+        from app.routers.carbon import CarbonRequest, calculate_carbon_impact
+        from app.routers.dashboard import get_dashboard_stats, get_my_history, list_analyses_paginated
+        from app.routers.fields import FieldCreateRequest, create_field, list_fields
+        from app.services.analysis_log import save_analysis
+
+        init_db()
+        seed_admin_if_missing()
+
+        def _run_sync(coro):
+            try:
+                coro.send(None)
+            except StopIteration as stop:
+                return stop.value
+            raise RuntimeError("Unexpected awaitable")
+
+        f1_email = f"iso1_{uuid.uuid4().hex[:8]}@example.com"
+        f2_email = f"iso2_{uuid.uuid4().hex[:8]}@example.com"
+        f1 = _run_sync(register(RegisterRequest(email=f1_email, password="password123", name="Farmer One", region="Punjab")))["user"]
+        f2 = _run_sync(register(RegisterRequest(email=f2_email, password="password123", name="Farmer Two", region="Karnataka")))["user"]
+
+        with SessionLocal() as db:
+            estimate_biomass(BiomassRequest(crop_type="wheat", field_area_ha=2.0), db=db, user=f1)
+            calculate_carbon_impact(CarbonRequest(crop_type="wheat", dry_biomass_kg=900.0), db=db, user=f1)
+            create_field(
+                FieldCreateRequest(name="Farmer One Plot", crop_type="wheat", area_ha=2.0, latitude=30.9, longitude=75.8),
+                db=db,
+                user=f1,
+            )
+            save_analysis(
+                {
+                    "crop": "wheat",
+                    "detected_crop_variety": "Wheat Straw",
+                    "area_m2": 100.0,
+                    "stubble_height_m": 0.1,
+                    "spectral": {"moisture_content": 0.14, "lcr": 1.3},
+                    "segmentation": {"scr": 0.6},
+                    "pyrolysis": {"dry_mass_kg": 200.0, "biochar_yield": {"central": 60.0}, "n_offset_pct": 10.0, "p_offset_pct": 5.0, "high_cn_flag": False},
+                    "mode": "full",
+                },
+                user_id=f1["id"],
+            )
+
+            # Farmer One sees ONLY their own multi-module items (even though Farmer Two also exists)
+            stats1 = get_dashboard_stats(db=db, user=f1)
+            assert stats1.is_authenticated is True
+            assert stats1.total_analyses == 1
+            assert stats1.activity_counts["biomass"] == 1
+            assert stats1.activity_counts["carbon"] == 1
+            assert stats1.activity_counts["fields"] == 1
+            assert stats1.activity_counts["total"] == 4
+
+            hist1 = get_my_history(module="all", page=1, per_page=20, db=db, user=f1)
+            assert hist1["total"] == 4
+            assert {a["module"] for a in hist1["activities"]} == {"analysis", "biomass", "carbon", "field"}
+
+            # Farmer Two has zero actions done yet and sees zero records from Farmer One or anonymous runs
+            stats2 = get_dashboard_stats(db=db, user=f2)
+            assert stats2.total_analyses == 0
+            assert stats2.activity_counts["total"] == 0
+            hist2 = get_my_history(module="all", page=1, per_page=20, db=db, user=f2)
+            assert hist2["total"] == 0
+            assert list_analyses_paginated(page=1, per_page=20, crop=None, db=db, user=f2)["total"] == 0
+            assert list_fields(db=db, user=f2) == []
+
+            # Clean up temporary synthetic records
+            adm = _run_sync(admin_login(AdminLoginRequest(email="admin@agribiochar.local", password="Admin@12345"), db=db))["user"]
+            delete_user_by_admin(f1["id"], admin_user=adm, db=db)
+            delete_user_by_admin(f2["id"], admin_user=adm, db=db)
+            for model_cls in (BiomassRecord, CarbonAssessment, FieldRecord):
+                db.query(model_cls).filter(model_cls.user_id.is_(None)).delete(synchronize_session=False)
+            db.commit()
+
+    def test_403_permission_denied_breaks_immediately_with_clear_message(self, monkeypatch):
+        import pytest
+        import app.config as cfg
+        import app.services.gemini_client as gc
+
+        monkeypatch.setattr(cfg, "GEMINI_API_KEY", "AQ.FakeExpressKey403Test1234567890123456789012345678")
+        monkeypatch.setattr(cfg, "GEMINI_MODEL", "gemini-3.8-flash")
+        monkeypatch.setattr(cfg, "GROQ_API_KEY", "")
+        monkeypatch.setattr(cfg, "OPENROUTER_API_KEY", "")
+        monkeypatch.setattr(cfg, "OPENAI_API_KEY", "")
+        monkeypatch.setattr(cfg, "AI_FALLBACK_URL", "")
+
+        called_models: list[str] = []
+
+        class _Fake403Client:
+            def __init__(self, **kwargs):
+                pass
+
+            class models:
+                @staticmethod
+                def generate_content(**kwargs):
+                    called_models.append(kwargs["model"])
+                    raise RuntimeError("403 PERMISSION_DENIED.")
+
+        monkeypatch.setattr(gc.genai, "Client", _Fake403Client)
+        with pytest.raises(gc.GeminiUnavailableError) as exc:
+            gc.generate_gemini_content("hello")
+        assert called_models == ["gemini-3.8-flash", "gemini-3.8-flash"]
+        assert "403 PERMISSION_DENIED" in str(exc.value)
+        assert "Vertex AI API & billing" in str(exc.value)
