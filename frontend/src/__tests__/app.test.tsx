@@ -54,9 +54,10 @@ describe('AgriBiochar Intelligence Core UI', () => {
     expect(screen.queryByText(/^Admin$/i)).not.toBeInTheDocument();
   });
 
-  it('renders Farmers-only registration with Region option and no Researcher or Admin role options', () => {
+  it('renders Farmers-only registration with Region and optional Phone options and no Researcher or Admin role options', () => {
     render(wrap(<RegisterPage />));
     expect(screen.getByRole('heading', { name: /Create Farmer Account/i })).toBeInTheDocument();
+    expect(screen.getByLabelText(/Phone number \(optional\)/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/Region \/ State/i)).toBeInTheDocument();
     expect(screen.queryByText(/^Researcher$/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/^Admin$/i)).not.toBeInTheDocument();

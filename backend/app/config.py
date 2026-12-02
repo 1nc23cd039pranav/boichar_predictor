@@ -17,20 +17,26 @@ ROOT_DIR: Path = Path(__file__).resolve().parents[2]
 CHECKPOINT_DIR: Path = ROOT_DIR / "checkpoints"
 DATA_DIR: Path = ROOT_DIR / "data"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
-DATABASE_PATH: Path = Path(os.getenv("DATABASE_PATH", str(DATA_DIR / "analysis.sqlite3")))
 
 # ---------------------------------------------------------------------------
-# Environment / API
+# Load environment BEFORE reading any path/DB/secret variables
 # ---------------------------------------------------------------------------
 load_dotenv(ROOT_DIR / ".env")
 
+_raw_db_path = os.getenv("DATABASE_PATH", "").strip()
+if _raw_db_path:
+    _p = Path(_raw_db_path)
+    DATABASE_PATH: Path = _p if _p.is_absolute() else (ROOT_DIR / _p).resolve()
+else:
+    DATABASE_PATH = (DATA_DIR / "analysis.sqlite3").resolve()
+
 GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
-GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-3.5-flash")
+GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
 CORS_ORIGINS: list[str] = [
     origin.strip()
     for origin in os.getenv(
         "CORS_ORIGINS",
-        "http://localhost:5173,http://localhost:5180",
+        "http://localhost:5173,http://localhost:5180,https://biochar-predictor.vercel.app,https://boichar-predictor.vercel.app",
     ).split(",")
     if origin.strip()
 ]

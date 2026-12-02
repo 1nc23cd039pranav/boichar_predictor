@@ -2,9 +2,10 @@
  * AdminResearchPage.tsx - Dedicated /admin Administrator Panel:
  *   - Accessible directly via /admin URL (never linked on farmer UI/Footer/Login)
  *   - Strictly single-admin platform authentication
- *   - Complete Registered Farmers Directory, Account Detail Inspector,
+ *   - Cache-busted ('no-store') database-backed queries on every load/save
+ *   - Full Registered Farmers Directory, Account Detail Inspector,
  *     Create/Edit/Suspend/Activate/Delete Farmers, Password Reset, CSV Export,
- *     Field Activity & Audit Logs
+ *     Field Scans & Persistent Platform Settings
  */
 import React, { useCallback, useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
@@ -23,14 +24,18 @@ import { Tabs, type TabItem } from '../components/ui/Tabs';
 interface ManagedFarmer {
   id: number;
   email: string;
+  phone?: string | null;
   name: string;
   role: string;
   organization?: string | null;
   region?: string | null;
   preferred_crop?: string | null;
   is_active: boolean;
+  status?: string;
   created_at: string;
+  updated_at?: string;
   fields_count: number;
+  analyses_count?: number;
   total_area_ha: number;
   total_biomass_t: number;
   simulations_count: number;
@@ -51,6 +56,14 @@ interface FarmerDetailResponse {
     estimated_biomass_t: number;
     created_at: string;
   }>;
+  analyses?: Array<{
+    id: number;
+    created_at: string;
+    crop: string;
+    detected_crop_variety?: string | null;
+    scr: number;
+    biochar_yield_kg: number;
+  }>;
   simulations: Array<{
     id: number;
     name: string;
@@ -63,7 +76,7 @@ interface FarmerDetailResponse {
   quality_count: number;
 }
 
-interface FarmersResponse {
+interface UsersResponse {
   admin: { id: number; email: string };
   summary: {
     total_farmers: number;
@@ -72,16 +85,20 @@ interface FarmersResponse {
     matching_count: number;
     regions: string[];
   };
+  users: ManagedFarmer[];
   farmers: ManagedFarmer[];
 }
 
-interface AdminOverviewResponse {
+interface AdminStatsResponse {
   admin: { id: number; email: string };
   counts: Record<string, number>;
   recent_analyses: Array<{
     id: number;
+    user_id?: number | null;
+    farmer_email?: string | null;
     created_at: string;
     crop: string;
+    detected_crop_variety?: string | null;
     area_m2: number;
     scr: number;
     biochar_yield_kg: number;
@@ -96,11 +113,24 @@ interface AdminOverviewResponse {
   }>;
 }
 
-type AdminTab = 'farmers' | 'activity' | 'audit';
+interface AdminSettingItem {
+  key: string;
+  value: string;
+  description?: string | null;
+  updated_at?: string | null;
+}
+
+interface AdminSettingsResponse {
+  settings: Record<string, string>;
+  items: AdminSettingItem[];
+}
+
+type AdminTab = 'farmers' | 'activity' | 'settings' | 'audit';
 
 const ADMIN_TABS: TabItem<AdminTab>[] = [
   { id: 'farmers', label: 'Registered Farmers' },
   { id: 'activity', label: 'Field Scans' },
+  { id: 'settings', label: 'Platform Settings' },
   { id: 'audit', label: 'Admin Audit Log' },
 ];
 
@@ -115,8 +145,11 @@ export const AdminResearchPage: React.FC = () => {
 
   // Admin portal state
   const [activeTab, setActiveTab] = useState<AdminTab>('farmers');
-  const [overview, setOverview] = useState<AdminOverviewResponse | null>(null);
-  const [farmersData, setFarmersData] = useState<FarmersResponse | null>(null);
+  const [overview, setOverview] = useState<AdminStatsResponse | null>(null);
+  const [farmersData, setFarmersData] = useState<UsersResponse | null>(null);
+  const [settingsItems, setSettingsItems] = useState<AdminSettingItem[]>([]);
+  const [settingsForm, setSettingsForm] = useState<Record<string, string>>({});
+  const [settingsSaving, setSettingsSaving] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -134,6 +167,7 @@ export const AdminResearchPage: React.FC = () => {
   const [editingFarmer, setEditingFarmer] = useState<ManagedFarmer | null>(null);
   const [formName, setFormName] = useState('');
   const [formEmail, setFormEmail] = useState('');
+  const [formPhone, setFormPhone] = useState('');
   const [formPassword, setFormPassword] = useState('');
   const [formOrg, setFormOrg] = useState('');
   const [formRegion, setFormRegion] = useState('');
@@ -146,6 +180,7 @@ export const AdminResearchPage: React.FC = () => {
     if (!isAdmin || !token) {
       setFarmersData(null);
       setOverview(null);
+      setSettingsItems([]);
       return;
     }
 
@@ -156,30 +191,40 @@ export const AdminResearchPage: React.FC = () => {
       if (search.trim()) qs.set('search', search.trim());
       if (regionFilter.trim()) qs.set('region', regionFilter.trim());
 
-      const [fRes, oRes] = await Promise.all([
-        fetch(`${API_BASE}/api/admin/farmers?${qs.toString()}`, {
-          headers: { Authorization: `Bearer ${token}` },
-        }),
-        fetch(`${API_BASE}/api/admin/overview`, {
-          headers: { Authorization: `Bearer ${token}` },
-        }),
+      const headers = { Authorization: `Bearer ${token}` };
+      const [uRes, sRes, cfgRes] = await Promise.all([
+        fetch(`${API_BASE}/api/admin/users?${qs.toString()}`, { cache: 'no-store', headers }),
+        fetch(`${API_BASE}/api/admin/stats`, { cache: 'no-store', headers }),
+        fetch(`${API_BASE}/api/admin/settings`, { cache: 'no-store', headers }),
       ]);
 
-      if (!fRes.ok) {
-        const err = await fRes.json().catch(() => ({ detail: `HTTP ${fRes.status}` }));
+      if (uRes.status === 401 || uRes.status === 403 || sRes.status === 401 || sRes.status === 403) {
+        toast.error('Administrator session expired. Please sign in again.');
+        logout();
+        return;
+      }
+
+      if (!uRes.ok) {
+        const err = await uRes.json().catch(() => ({ detail: `HTTP ${uRes.status}` }));
         throw new Error(err.detail || 'Failed to load registered farmers');
       }
-      setFarmersData((await fRes.json()) as FarmersResponse);
+      setFarmersData((await uRes.json()) as UsersResponse);
 
-      if (oRes.ok) {
-        setOverview((await oRes.json()) as AdminOverviewResponse);
+      if (sRes.ok) {
+        setOverview((await sRes.json()) as AdminStatsResponse);
+      }
+
+      if (cfgRes.ok) {
+        const cfgPayload = (await cfgRes.json()) as AdminSettingsResponse;
+        setSettingsItems(cfgPayload.items);
+        setSettingsForm(cfgPayload.settings);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to reach admin API.');
+      setError(err instanceof Error ? err.message : 'Unable to reach admin database API.');
     } finally {
       setLoading(false);
     }
-  }, [isAdmin, token, statusFilter, search, regionFilter]);
+  }, [isAdmin, token, statusFilter, search, regionFilter, logout]);
 
   useEffect(() => {
     void Promise.resolve().then(() => loadAdminData());
@@ -207,7 +252,8 @@ export const AdminResearchPage: React.FC = () => {
     if (!token) return;
     setInspectLoading(true);
     try {
-      const res = await fetch(`${API_BASE}/api/admin/farmers/${farmerId}`, {
+      const res = await fetch(`${API_BASE}/api/admin/users/${farmerId}`, {
+        cache: 'no-store',
         headers: { Authorization: `Bearer ${token}` },
       });
       if (!res.ok) {
@@ -227,6 +273,7 @@ export const AdminResearchPage: React.FC = () => {
     setEditingFarmer(null);
     setFormName('');
     setFormEmail('');
+    setFormPhone('');
     setFormPassword('');
     setFormOrg('');
     setFormRegion('');
@@ -240,6 +287,7 @@ export const AdminResearchPage: React.FC = () => {
     setEditingFarmer(f);
     setFormName(f.name);
     setFormEmail(f.email);
+    setFormPhone(f.phone || '');
     setFormPassword('');
     setFormOrg(f.organization || '');
     setFormRegion(f.region || '');
@@ -266,7 +314,7 @@ export const AdminResearchPage: React.FC = () => {
     setSaving(true);
     try {
       if (modalMode === 'create') {
-        const res = await fetch(`${API_BASE}/api/admin/farmers`, {
+        const res = await fetch(`${API_BASE}/api/admin/users`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -275,6 +323,7 @@ export const AdminResearchPage: React.FC = () => {
           body: JSON.stringify({
             name: formName.trim(),
             email: formEmail.trim().toLowerCase(),
+            phone: formPhone.trim() || null,
             password: formPassword,
             organization: formOrg.trim() || null,
             region: formRegion.trim() || null,
@@ -285,9 +334,9 @@ export const AdminResearchPage: React.FC = () => {
           const err = await res.json().catch(() => ({ detail: 'Failed to create farmer' }));
           throw new Error(err.detail || 'Failed to create farmer');
         }
-        toast.success('Farmer account created.');
+        toast.success('Farmer account saved to database.');
       } else if (modalMode === 'edit' && editingFarmer) {
-        const res = await fetch(`${API_BASE}/api/admin/farmers/${editingFarmer.id}`, {
+        const res = await fetch(`${API_BASE}/api/admin/users/${editingFarmer.id}`, {
           method: 'PATCH',
           headers: {
             'Content-Type': 'application/json',
@@ -296,10 +345,12 @@ export const AdminResearchPage: React.FC = () => {
           body: JSON.stringify({
             name: formName.trim(),
             email: formEmail.trim().toLowerCase(),
+            phone: formPhone.trim(),
             organization: formOrg.trim(),
             region: formRegion.trim(),
             preferred_crop: formCrop.trim(),
             is_active: formActive,
+            status: formActive ? 'active' : 'suspended',
             ...(formPassword.trim() ? { new_password: formPassword.trim() } : {}),
           }),
         });
@@ -307,12 +358,12 @@ export const AdminResearchPage: React.FC = () => {
           const err = await res.json().catch(() => ({ detail: 'Failed to update farmer' }));
           throw new Error(err.detail || 'Failed to update farmer');
         }
-        toast.success('Farmer account updated.');
+        toast.success('Farmer changes persisted to database.');
       }
       setModalMode(null);
       await loadAdminData();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Save failed.');
+      toast.error(err instanceof Error ? err.message : 'Database save failed.');
     } finally {
       setSaving(false);
     }
@@ -320,20 +371,24 @@ export const AdminResearchPage: React.FC = () => {
 
   const handleToggleStatus = async (f: ManagedFarmer) => {
     if (!token) return;
+    const nextActive = !f.is_active;
     try {
-      const res = await fetch(`${API_BASE}/api/admin/farmers/${f.id}`, {
+      const res = await fetch(`${API_BASE}/api/admin/users/${f.id}`, {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ is_active: !f.is_active }),
+        body: JSON.stringify({
+          is_active: nextActive,
+          status: nextActive ? 'active' : 'suspended',
+        }),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({ detail: 'Status update failed' }));
         throw new Error(err.detail || 'Status update failed');
       }
-      toast.success(f.is_active ? `Suspended ${f.name}` : `Reactivated ${f.name}`);
+      toast.success(nextActive ? `Reactivated ${f.name}` : `Suspended ${f.name}`);
       await loadAdminData();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Unable to update status.');
@@ -343,7 +398,7 @@ export const AdminResearchPage: React.FC = () => {
   const handleDeleteFarmer = async (id: number) => {
     if (!token) return;
     try {
-      const res = await fetch(`${API_BASE}/api/admin/farmers/${id}`, {
+      const res = await fetch(`${API_BASE}/api/admin/users/${id}`, {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${token}` },
       });
@@ -360,10 +415,40 @@ export const AdminResearchPage: React.FC = () => {
     }
   };
 
+  const handleSaveSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!token) return;
+    setSettingsSaving(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/admin/settings`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ settings: settingsForm }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ detail: 'Failed to save platform settings' }));
+        throw new Error(err.detail || 'Failed to save platform settings');
+      }
+      const savedPayload = (await res.json()) as AdminSettingsResponse;
+      setSettingsItems(savedPayload.items);
+      setSettingsForm(savedPayload.settings);
+      toast.success('Platform settings saved permanently to database.');
+      await loadAdminData();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to save settings.');
+    } finally {
+      setSettingsSaving(false);
+    }
+  };
+
   const handleExportCsv = async () => {
     if (!token) return;
     try {
       const res = await fetch(`${API_BASE}/api/admin/farmers/csv`, {
+        cache: 'no-store',
         headers: { Authorization: `Bearer ${token}` },
       });
       if (!res.ok) throw new Error('CSV export failed');
@@ -438,6 +523,7 @@ export const AdminResearchPage: React.FC = () => {
   }
 
   const summary = farmersData?.summary;
+  const farmerRows = farmersData?.users ?? farmersData?.farmers ?? [];
 
   return (
     <div className="page-content">
@@ -445,7 +531,7 @@ export const AdminResearchPage: React.FC = () => {
         <PageHeader
           eyebrow="Single-Admin Governance"
           title="Farmer Directory & Account Management"
-          description="Inspect registered farmers, update regional and profile details, manage account access, and audit platform activity."
+          description="Inspect registered farmers, update regional and profile details, manage account access, and configure persisted platform settings."
         />
 
         <div className="stack stack--6">
@@ -481,7 +567,7 @@ export const AdminResearchPage: React.FC = () => {
                 <div className="metric-card">
                   <span className="metric-card__label">Registered Farmers</span>
                   <strong className="metric-card__value">{summary?.total_farmers ?? 0}</strong>
-                  <span className="metric-card__note">Managed by single admin</span>
+                  <span className="metric-card__note">Persisted in database</span>
                 </div>
                 <div className="metric-card">
                   <span className="metric-card__label">Active Accounts</span>
@@ -511,7 +597,7 @@ export const AdminResearchPage: React.FC = () => {
                       className="field__input"
                       value={search}
                       onChange={(e) => setSearch(e.target.value)}
-                      placeholder="Name, email, region, crop, or farm…"
+                      placeholder="Name, email, phone, region, crop, or farm…"
                     />
                   </FormField>
 
@@ -545,7 +631,7 @@ export const AdminResearchPage: React.FC = () => {
                   </FormField>
                 </div>
 
-                {farmersData && farmersData.farmers.length === 0 ? (
+                {farmersData && farmerRows.length === 0 ? (
                   <Alert variant="info" title="No registered farmers found">
                     No farmer records match your current search or filter criteria.
                   </Alert>
@@ -556,16 +642,16 @@ export const AdminResearchPage: React.FC = () => {
                         <tr>
                           <th>ID</th>
                           <th>Farmer</th>
-                          <th>Email</th>
+                          <th>Email &amp; Phone</th>
                           <th>Region &amp; Farm</th>
-                          <th>Fields &amp; Runs</th>
+                          <th>Activity</th>
                           <th>Status</th>
                           <th>Registered</th>
                           <th>Manage</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {(farmersData?.farmers ?? []).map((f) => (
+                        {farmerRows.map((f) => (
                           <tr key={f.id}>
                             <td>#{f.id}</td>
                             <td>
@@ -574,7 +660,10 @@ export const AdminResearchPage: React.FC = () => {
                                 <div className="text-xs text-muted">Crop: {f.preferred_crop}</div>
                               )}
                             </td>
-                            <td>{f.email}</td>
+                            <td>
+                              <div>{f.email}</div>
+                              {f.phone && <div className="text-xs text-muted">{f.phone}</div>}
+                            </td>
                             <td>
                               <div>{f.region || 'Unassigned'}</div>
                               {f.organization && (
@@ -583,10 +672,10 @@ export const AdminResearchPage: React.FC = () => {
                             </td>
                             <td>
                               <div className="text-xs">
-                                {f.fields_count} fields ({f.total_area_ha.toFixed(1)} ha)
+                                {f.analyses_count ?? 0} scans · {f.fields_count} fields
                               </div>
                               <div className="text-xs text-muted">
-                                {f.simulations_count} sims · {f.optimizations_count} opts
+                                {f.total_area_ha.toFixed(1)} ha · {f.simulations_count} sims
                               </div>
                             </td>
                             <td>
@@ -659,7 +748,7 @@ export const AdminResearchPage: React.FC = () => {
           ) : activeTab === 'activity' ? (
             <Card className="stack stack--4">
               <div className="split-row">
-                <h2 className="card__title">Recent Platform Field Analyses</h2>
+                <h2 className="card__title">Persisted Field Analyses</h2>
                 <Badge variant="outline">{overview?.counts.analyses ?? 0} total scans</Badge>
               </div>
               {overview && overview.recent_analyses.length > 0 ? (
@@ -669,6 +758,7 @@ export const AdminResearchPage: React.FC = () => {
                       <tr>
                         <th>ID</th>
                         <th>Date</th>
+                        <th>Farmer</th>
                         <th>Detected Crop</th>
                         <th>Area (m²)</th>
                         <th>SCR</th>
@@ -681,7 +771,10 @@ export const AdminResearchPage: React.FC = () => {
                         <tr key={a.id}>
                           <td>#{a.id}</td>
                           <td>{new Date(a.created_at).toLocaleString()}</td>
-                          <td style={{ textTransform: 'capitalize' }}>{a.crop.replaceAll('_', ' ')}</td>
+                          <td>{a.farmer_email || 'Guest'}</td>
+                          <td style={{ textTransform: 'capitalize' }}>
+                            {(a.detected_crop_variety || a.crop).replaceAll('_', ' ')}
+                          </td>
                           <td>{Number(a.area_m2).toFixed(2)}</td>
                           <td>{(Number(a.scr) * 100).toFixed(1)}%</td>
                           <td>{Number(a.biochar_yield_kg).toFixed(2)}</td>
@@ -698,6 +791,47 @@ export const AdminResearchPage: React.FC = () => {
                   Field analysis scans uploaded by farmers will appear here.
                 </Alert>
               )}
+            </Card>
+          ) : activeTab === 'settings' ? (
+            <Card className="stack stack--4">
+              <div className="split-row">
+                <div>
+                  <h2 className="card__title">Persistent Platform Settings</h2>
+                  <p className="text-xs text-muted">
+                    Saved directly in the backend database (`admin_settings`) and preserved across restarts.
+                  </p>
+                </div>
+                <Badge variant="success">DB Persisted</Badge>
+              </div>
+
+              <form onSubmit={handleSaveSettings} className="stack stack--4">
+                {settingsItems.map((item) => (
+                  <FormField
+                    key={item.key}
+                    id={`setting-${item.key}`}
+                    label={item.key.replaceAll('_', ' ')}
+                    hint={item.description || undefined}
+                  >
+                    <input
+                      id={`setting-${item.key}`}
+                      type="text"
+                      className="field__input"
+                      value={settingsForm[item.key] ?? ''}
+                      onChange={(e) =>
+                        setSettingsForm((prev) => ({
+                          ...prev,
+                          [item.key]: e.target.value,
+                        }))
+                      }
+                    />
+                  </FormField>
+                ))}
+                <div className="cluster">
+                  <Button type="submit" variant="primary" loading={settingsSaving}>
+                    {settingsSaving ? 'Saving to Database…' : 'Save Platform Settings'}
+                  </Button>
+                </div>
+              </form>
             </Card>
           ) : (
             <Card className="stack stack--4">
@@ -730,7 +864,7 @@ export const AdminResearchPage: React.FC = () => {
                 </div>
               ) : (
                 <Alert variant="info" title="No audit logs yet">
-                  Administrative actions on farmer accounts are logged here automatically.
+                  Administrative actions on farmer accounts and settings are logged here automatically.
                 </Alert>
               )}
             </Card>
@@ -755,7 +889,10 @@ export const AdminResearchPage: React.FC = () => {
                     Farmer Account #{inspectDetail.farmer.id} — {inspectDetail.farmer.name}
                   </h2>
                   <p className="camera-modal__subtitle">
-                    {inspectDetail.farmer.email} · {inspectDetail.farmer.region || 'No region set'}
+                    {inspectDetail.farmer.email}
+                    {inspectDetail.farmer.phone ? ` · ${inspectDetail.farmer.phone}` : ''}
+                    {' · '}
+                    {inspectDetail.farmer.region || 'No region set'}
                   </p>
                 </div>
                 <button
@@ -783,16 +920,17 @@ export const AdminResearchPage: React.FC = () => {
                     </strong>
                   </div>
                   <div className="metric-card">
-                    <span className="metric-card__label">Registered Fields</span>
-                    <strong className="metric-card__value">{inspectDetail.fields.length}</strong>
+                    <span className="metric-card__label">Analyses</span>
+                    <strong className="metric-card__value">{inspectDetail.analyses?.length ?? 0}</strong>
                   </div>
                   <div className="metric-card">
-                    <span className="metric-card__label">Simulations</span>
-                    <strong className="metric-card__value">{inspectDetail.simulations.length}</strong>
+                    <span className="metric-card__label">Registered Fields</span>
+                    <strong className="metric-card__value">{inspectDetail.fields.length}</strong>
                   </div>
                 </div>
 
                 <div className="text-sm">
+                  <strong>Phone:</strong> {inspectDetail.farmer.phone || 'Not provided'} ·{' '}
                   <strong>Farm / Co-op:</strong> {inspectDetail.farmer.organization || 'Not specified'} ·{' '}
                   <strong>Preferred Crop:</strong> {inspectDetail.farmer.preferred_crop || 'Not specified'} ·{' '}
                   <strong>Joined:</strong> {new Date(inspectDetail.farmer.created_at).toLocaleString()}
@@ -870,7 +1008,7 @@ export const AdminResearchPage: React.FC = () => {
                   </h2>
                   <p className="camera-modal__subtitle">
                     {modalMode === 'create'
-                      ? 'Creates a farmer account managed from the Admin Panel.'
+                      ? 'Creates a persistent farmer account in the backend database.'
                       : 'Update farmer profile details, region, status, or reset password.'}
                   </p>
                 </div>
@@ -896,16 +1034,29 @@ export const AdminResearchPage: React.FC = () => {
                   />
                 </FormField>
 
-                <FormField id="modal-email" label="Email address">
-                  <input
-                    id="modal-email"
-                    type="email"
-                    className="field__input"
-                    value={formEmail}
-                    onChange={(e) => setFormEmail(e.target.value)}
-                    required
-                  />
-                </FormField>
+                <div className="form-row">
+                  <FormField id="modal-email" label="Email address">
+                    <input
+                      id="modal-email"
+                      type="email"
+                      className="field__input"
+                      value={formEmail}
+                      onChange={(e) => setFormEmail(e.target.value)}
+                      required
+                    />
+                  </FormField>
+
+                  <FormField id="modal-phone" label="Phone number">
+                    <input
+                      id="modal-phone"
+                      type="tel"
+                      className="field__input"
+                      value={formPhone}
+                      onChange={(e) => setFormPhone(e.target.value)}
+                      placeholder="+91 98765 43210"
+                    />
+                  </FormField>
+                </div>
 
                 <div className="form-row">
                   <FormField id="modal-region" label="Region / State">

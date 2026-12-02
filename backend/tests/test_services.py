@@ -506,3 +506,146 @@ class TestCropVisionAndSecurity:
 
             deleted = delete_farmer_by_admin(fid, admin_user=admin_user, db=db)
             assert deleted["status"] == "deleted"
+
+    def test_persistent_storage_pragmas_duplicate_409_and_admin_settings(self):
+        import uuid
+        import pytest
+        from fastapi import HTTPException
+        from sqlalchemy import text
+        from app.db.database import DATABASE_URL, SessionLocal, init_db
+        from app.db.models import AnalysisRecord
+        from app.routers.auth import RegisterRequest, register, seed_admin_if_missing
+        from app.routers.admin import (
+            AdminFarmerCreateRequest,
+            AdminLoginRequest,
+            AdminSettingsUpdateRequest,
+            admin_login,
+            admin_stats,
+            create_user_by_admin,
+            delete_user_by_admin,
+            get_admin_settings,
+            list_admin_analyses,
+            list_users_admin,
+            update_admin_settings,
+        )
+        from app.services.analysis_log import list_analyses, save_analysis
+
+        init_db()
+        seed_admin_if_missing()
+
+        def _run_sync(coro):
+            try:
+                coro.send(None)
+            except StopIteration as stop:
+                return stop.value
+            raise RuntimeError("Unexpected pending awaitable")
+
+        with SessionLocal() as db:
+            if DATABASE_URL.startswith("sqlite"):
+                jmode = str(db.execute(text("PRAGMA journal_mode;")).scalar() or "").lower()
+                fk = int(db.execute(text("PRAGMA foreign_keys;")).scalar() or 0)
+                assert jmode == "wal"
+                assert fk == 1
+
+        email = f"persist_{uuid.uuid4().hex[:8]}@example.com"
+        reg_res = _run_sync(
+            register(
+                RegisterRequest(
+                    email=email,
+                    password="password123",
+                    name="Persistent Farmer",
+                    phone="+919900112233",
+                    region="Telangana",
+                )
+            )
+        )
+        farmer_id = int(reg_res["user"]["id"])
+        assert farmer_id > 0
+        assert reg_res["user"]["phone"] == "+919900112233"
+
+        with pytest.raises(HTTPException) as dup_exc:
+            _run_sync(
+                register(
+                    RegisterRequest(
+                        email=email.upper(),
+                        password="password123",
+                        name="Duplicate Farmer",
+                        region="Telangana",
+                    )
+                )
+            )
+        assert dup_exc.value.status_code == 409
+
+        analysis_id = save_analysis(
+            {
+                "crop": "rice_straw",
+                "detected_crop_variety": "Rice Straw (Oryza sativa)",
+                "area_m2": 250.0,
+                "stubble_height_m": 0.2,
+                "spectral": {"moisture_content": 0.14, "lcr": 1.25},
+                "segmentation": {"scr": 0.62},
+                "pyrolysis": {
+                    "dry_mass_kg": 420.0,
+                    "biochar_yield": {"central": 145.0},
+                    "n_offset_pct": 12.0,
+                    "p_offset_pct": 18.0,
+                    "high_cn_flag": False,
+                },
+                "mode": "calibration_card",
+            },
+            user_id=farmer_id,
+        )
+        scoped_rows = list_analyses(limit=20, user_id=farmer_id)
+        assert any(r["id"] == analysis_id and r["user_id"] == farmer_id for r in scoped_rows)
+
+        with SessionLocal() as db:
+            adm_res = _run_sync(
+                admin_login(AdminLoginRequest(email="admin@agribiochar.local", password="Admin@12345"), db=db)
+            )
+            admin_user = adm_res["user"]
+            users_payload = list_users_admin(search=email, status="all", region=None, role="farmer", admin_user=admin_user, db=db)
+            assert len(users_payload["users"]) == 1
+            assert users_payload["users"][0]["analyses_count"] >= 1
+
+            analyses_payload = list_admin_analyses(limit=20, admin_user=admin_user, db=db)
+            assert any(a["id"] == analysis_id and a["user_id"] == farmer_id for a in analyses_payload["analyses"])
+
+            stats_payload = admin_stats(admin_user=admin_user, db=db)
+            assert stats_payload["counts"]["analyses"] >= 1
+
+            orig = get_admin_settings(admin_user=admin_user, db=db)["settings"].get("default_carbon_price_inr", "1200")
+            upd_set = update_admin_settings(
+                AdminSettingsUpdateRequest(settings={"default_carbon_price_inr": "1550"}),
+                admin_user=admin_user,
+                db=db,
+            )
+            assert upd_set["settings"]["default_carbon_price_inr"] == "1550"
+
+            # Verify fresh SessionLocal reads the persisted setting and farmer
+            with SessionLocal() as fresh_db:
+                re_read = get_admin_settings(admin_user=admin_user, db=fresh_db)
+                assert re_read["settings"]["default_carbon_price_inr"] == "1550"
+            update_admin_settings(
+                AdminSettingsUpdateRequest(settings={"default_carbon_price_inr": orig}),
+                admin_user=admin_user,
+                db=db,
+            )
+
+            # Create & delete another farmer cleanly and remove temp analysis record
+            adm_created = create_user_by_admin(
+                AdminFarmerCreateRequest(
+                    name="Admin Created",
+                    email=f"adm_{uuid.uuid4().hex[:8]}@example.com",
+                    password="password123",
+                    region="Bihar",
+                ),
+                admin_user=admin_user,
+                db=db,
+            )
+            assert adm_created["status"] == "created"
+            assert delete_user_by_admin(adm_created["user"]["id"], admin_user=admin_user, db=db)["status"] == "deleted"
+            assert delete_user_by_admin(farmer_id, admin_user=admin_user, db=db)["status"] == "deleted"
+            temp_log = db.query(AnalysisRecord).filter(AnalysisRecord.id == analysis_id).first()
+            if temp_log:
+                db.delete(temp_log)
+                db.commit()

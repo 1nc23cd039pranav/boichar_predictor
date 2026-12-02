@@ -42,14 +42,17 @@ interface Stats {
 const CROP_COLORS = ['#2f6240', '#48885c', '#6aad7e', '#8fc99f', '#b5dfc0'];
 
 export const DashboardPage: React.FC = () => {
-  const { user } = useAuth();
+  const { user, token } = useAuth();
   const [stats, setStats] = useState<Stats | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   useEffect(() => {
     let cancelled = false;
-    fetch(`${API_BASE}/api/dashboard-stats`)
+    fetch(`${API_BASE}/api/dashboard-stats`, {
+      cache: 'no-store',
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    })
       .then((r) => {
         if (!r.ok) throw new Error(`Request failed (${r.status})`);
         return r.json() as Promise<Stats>;
@@ -69,7 +72,7 @@ export const DashboardPage: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [token]);
 
   const cropData = stats
     ? Object.entries(stats.crop_distribution).map(([name, value]) => ({ name, value }))

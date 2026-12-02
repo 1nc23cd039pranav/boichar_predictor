@@ -22,6 +22,7 @@ class User(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
+    phone: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     role: Mapped[str] = mapped_column(String(32), default="farmer", nullable=False)
@@ -29,9 +30,45 @@ class User(Base):
     region: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
     preferred_crop: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="active", nullable=False)
     created_at: Mapped[str] = mapped_column(
         String(64), default=lambda: _utcnow().isoformat(), nullable=False
     )
+    updated_at: Mapped[Optional[str]] = mapped_column(
+        String(64), default=lambda: _utcnow().isoformat(), onupdate=lambda: _utcnow().isoformat(), nullable=True
+    )
+
+
+class AnalysisRecord(Base):
+    __tablename__ = "analysis_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("users.id", ondelete="SET NULL"), index=True, nullable=True)
+    created_at: Mapped[str] = mapped_column(String(64), default=lambda: _utcnow().isoformat(), index=True, nullable=False)
+    crop: Mapped[str] = mapped_column(String(48), nullable=False)
+    detected_crop_variety: Mapped[Optional[str]] = mapped_column(String(140), nullable=True)
+    area_m2: Mapped[float] = mapped_column(Float, nullable=False)
+    stubble_height_m: Mapped[float] = mapped_column(Float, nullable=False)
+    moisture_content: Mapped[float] = mapped_column(Float, nullable=False)
+    lcr: Mapped[float] = mapped_column(Float, nullable=False)
+    scr: Mapped[float] = mapped_column(Float, nullable=False)
+    dry_mass_kg: Mapped[float] = mapped_column(Float, nullable=False)
+    biochar_yield_kg: Mapped[float] = mapped_column(Float, nullable=False)
+    n_offset_pct: Mapped[float] = mapped_column(Float, nullable=False)
+    p_offset_pct: Mapped[float] = mapped_column(Float, nullable=False)
+    high_cn_flag: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    mode: Mapped[str] = mapped_column(String(32), nullable=False)
+    advisory_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+
+class AdminSetting(Base):
+    __tablename__ = "admin_settings"
+
+    key: Mapped[str] = mapped_column(String(80), primary_key=True)
+    value: Mapped[str] = mapped_column(Text, nullable=False)
+    description: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    updated_by: Mapped[Optional[int]] = mapped_column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False)
 
 
 class FieldRecord(Base):

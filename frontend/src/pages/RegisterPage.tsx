@@ -30,6 +30,7 @@ export const RegisterPage: React.FC = () => {
   const navigate = useNavigate();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
+  const [phone, setPhone] = useState('');
   const [region, setRegion] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -46,13 +47,13 @@ export const RegisterPage: React.FC = () => {
     }
     setLoading(true);
     try {
-      await register(name, email, password, region);
+      await register(name, email, password, region, phone);
       toast.success('Farmer account created.');
       navigate('/dashboard');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Registration failed';
-      if (msg.toLowerCase().includes('already registered')) {
-        toast.error('Account already exists. Redirecting to Sign in…');
+      if (msg.toLowerCase().includes('already exists') || msg.toLowerCase().includes('already registered')) {
+        toast.error('An account with this email already exists. Please log in.');
         navigate(`/login?email=${encodeURIComponent(email.trim().toLowerCase())}`);
       } else {
         toast.error(msg);
@@ -99,6 +100,18 @@ export const RegisterPage: React.FC = () => {
               onChange={(e) => setEmail(e.target.value)}
               placeholder="farmer@example.com"
               required
+            />
+          </FormField>
+
+          <FormField id="reg-phone" label="Phone number (optional)">
+            <input
+              className="field__input"
+              id="reg-phone"
+              type="tel"
+              autoComplete="tel"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder="+91 98765 43210"
             />
           </FormField>
 

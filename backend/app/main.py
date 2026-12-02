@@ -28,7 +28,7 @@ from typing import Literal, Optional
 
 import cv2
 import numpy as np
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response, JSONResponse
 
@@ -55,8 +55,9 @@ from app.services.report        import generate_report
 from app.services.evidence     import get_evidence_summary
 from app.services.analysis_log import initialize_database, list_analyses, save_analysis
 from app.services.image_quality import assess_image_quality
-from app.db.database import init_db
+from app.db.database import check_db_health, init_db
 from app.routers import auth as auth_router
+from app.routers.auth import get_current_user
 from app.routers import biomass as biomass_router
 from app.routers import dashboard as dashboard_router
 from app.routers import carbon as carbon_router
@@ -105,10 +106,11 @@ def _resize_for_pipeline(bgr: np.ndarray) -> np.ndarray:
 async def lifespan(app: FastAPI):
     logger.info("Starting up – loading models and warming up pipeline…")
     initialize_database()
-    from app.routers.auth import initialize_users_table, ensure_admin_seed
+    from app.routers.auth import initialize_users_table, seed_admin_if_missing
     initialize_users_table()
-    ensure_admin_seed()
     init_db()
+    check_db_health()
+    seed_admin_if_missing()
     # Warm-up: pre-load segmentation + spectral models at startup so the
     # first real request does not pay the cold-start penalty.
     try:
@@ -237,9 +239,10 @@ async def model_info():
 
 
 @app.get("/api/analyses", response_model=list[AnalysisLog], tags=["Analysis"])
-async def analyses(limit: int = 50):
-    """Return recent analysis logs without returning uploaded image data."""
-    return list_analyses(limit)
+async def analyses(limit: int = 50, user: Optional[dict] = Depends(get_current_user)):
+    """Return recent analysis logs scoped to authenticated user when signed in."""
+    uid = user["id"] if (user and user.get("role") == "farmer") else None
+    return list_analyses(limit, user_id=uid)
 
 
 @app.post("/api/analyze", response_model=AnalysisResponse, tags=["Analysis"])
@@ -257,6 +260,7 @@ async def analyze(
     soil_type: Optional[str] = Form(default=None),
     soil_ph: Optional[float] = Form(default=None, ge=3.0, le=11.0),
     next_crop: Optional[str] = Form(default=None, max_length=80),
+    user: Optional[dict] = Depends(get_current_user),
 ):
     t_total = time.perf_counter()
     _enforce_rate_limit(request.client.host if request.client else "unknown")
@@ -531,7 +535,7 @@ async def analyze(
             "Carbon income is indicative: carbon price and screening assumptions are editable and not certified credits.",
         ],
     )
-    save_analysis(response.model_dump(mode="json"))
+    save_analysis(response.model_dump(mode="json"), user_id=user["id"] if user else None)
     return response
 
 

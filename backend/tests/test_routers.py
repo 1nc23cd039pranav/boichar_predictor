@@ -18,19 +18,20 @@ def test_auth_register_login_me_and_change_password():
     email = f"farmer_{uuid.uuid4().hex[:8]}@example.com"
     reg = client.post(
         "/api/auth/register",
-        json={"email": email, "password": "secret123", "name": "Test Farmer", "role": "farmer"},
+        json={"email": email, "password": "secret123", "name": "Test Farmer", "phone": "+919876543210", "role": "farmer"},
     )
-    assert reg.status_code == 200
+    assert reg.status_code == 201
     reg_body = reg.json()
     assert reg_body["user"]["email"] == email
+    assert reg_body["user"]["phone"] == "+919876543210"
     assert "access_token" in reg_body
 
-    # Duplicate registration fails cleanly
+    # Duplicate registration fails cleanly with 409 Conflict
     dup = client.post(
         "/api/auth/register",
         json={"email": email, "password": "secret123", "name": "Test Farmer"},
     )
-    assert dup.status_code == 400
+    assert dup.status_code == 409
 
     # Wrong password rejected
     bad_login = client.post("/api/auth/login-json", json={"email": email, "password": "wrong"})
@@ -360,13 +361,13 @@ def test_admin_rbac_research_metrics_csv_and_profile_update():
         "/api/auth/register",
         json={"email": spoof_email, "password": "secret123", "name": "Spoof A", "region": "Karnataka", "role": "admin"},
     )
-    assert spoof_reg.status_code == 200
+    assert spoof_reg.status_code == 201
     assert spoof_reg.json()["user"]["role"] == "farmer"
     assert spoof_reg.json()["user"]["region"] == "Karnataka"
 
     # Single Admin account signs in cleanly and manages registered farmers
-    from app.routers.auth import ensure_admin_seed
-    ensure_admin_seed()
+    from app.routers.auth import seed_admin_if_missing
+    seed_admin_if_missing()
     a_login = client.post("/api/admin/login", json={"email": "admin@agribiochar.local", "password": "Admin@12345"})
     assert a_login.status_code == 200
     a_tok = a_login.json()["access_token"]
@@ -374,7 +375,15 @@ def test_admin_rbac_research_metrics_csv_and_profile_update():
     assert adm_res.status_code == 200
     assert adm_res.json()["counts"]["users"] >= 2
 
-    # Admin Farmer management: list, update, export CSV, delete
+    stats_res = client.get("/api/admin/stats", headers={"Authorization": f"Bearer {a_tok}"})
+    assert stats_res.status_code == 200
+    assert stats_res.json()["counts"]["farmers"] >= 1
+
+    # Admin Farmer management: /api/admin/users + /api/admin/farmers + /api/admin/analyses + /api/admin/settings
+    u_list = client.get(f"/api/admin/users?search={spoof_email}", headers={"Authorization": f"Bearer {a_tok}"})
+    assert u_list.status_code == 200
+    assert len(u_list.json()["users"]) == 1
+
     f_list = client.get(f"/api/admin/farmers?search={spoof_email}", headers={"Authorization": f"Bearer {a_tok}"})
     assert f_list.status_code == 200
     assert len(f_list.json()["farmers"]) == 1
@@ -387,6 +396,24 @@ def test_admin_rbac_research_metrics_csv_and_profile_update():
     assert upd.status_code == 200
     assert upd.json()["farmer"]["is_active"] is False
     assert client.post("/api/auth/login-json", json={"email": spoof_email, "password": "secret123"}).status_code == 403
+
+    # Settings persistence and RBAC check
+    assert client.get("/api/admin/settings", headers={"Authorization": f"Bearer {f_tok}"}).status_code == 403
+    orig_settings = client.get("/api/admin/settings", headers={"Authorization": f"Bearer {a_tok}"}).json()["settings"]
+    saved_settings = client.put(
+        "/api/admin/settings",
+        headers={"Authorization": f"Bearer {a_tok}"},
+        json={"settings": {"default_carbon_price_inr": "1450"}},
+    )
+    assert saved_settings.status_code == 200
+    assert saved_settings.json()["settings"]["default_carbon_price_inr"] == "1450"
+    client.put(
+        "/api/admin/settings",
+        headers={"Authorization": f"Bearer {a_tok}"},
+        json={"settings": {"default_carbon_price_inr": orig_settings.get("default_carbon_price_inr", "1200")}},
+    )
+
+    assert client.get("/api/admin/analyses", headers={"Authorization": f"Bearer {a_tok}"}).status_code == 200
     assert client.get("/api/admin/farmers/csv", headers={"Authorization": f"Bearer {a_tok}"}).status_code == 200
     assert client.delete(f"/api/admin/farmers/{target_id}", headers={"Authorization": f"Bearer {a_tok}"}).status_code == 200
 

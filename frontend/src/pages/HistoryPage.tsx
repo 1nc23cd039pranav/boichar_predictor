@@ -48,7 +48,17 @@ export const HistoryPage: React.FC = () => {
     const qs = new URLSearchParams({ page: String(page), per_page: '20' });
     if (crop) qs.set('crop', crop);
 
-    fetch(`${API_BASE}/api/analyses/paginated?${qs}`)
+    const token = (() => {
+      try {
+        return localStorage.getItem('agri_token');
+      } catch {
+        return null;
+      }
+    })();
+    fetch(`${API_BASE}/api/analyses/paginated?${qs}`, {
+      cache: 'no-store',
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    })
       .then((res) => {
         if (!res.ok) throw new Error(`Failed to fetch history (${res.status})`);
         return res.json() as Promise<PaginatedAnalysesResponse | HistoryItem[]>;

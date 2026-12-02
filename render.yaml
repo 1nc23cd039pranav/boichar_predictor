@@ -23,5 +23,9 @@ services:
         fromDatabase:
           name: agribiochar-db
           property: connectionString
+      - key: ADMIN_EMAIL
+        value: admin@agribiochar.local
+      - key: ADMIN_PASSWORD
+        sync: false
       - key: CORS_ORIGINS
         value: https://boichar-predictor.vercel.app,https://biochar-predictor.vercel.app,http://localhost:5173,http://localhost:5180

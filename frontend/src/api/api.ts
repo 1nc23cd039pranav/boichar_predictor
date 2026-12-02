@@ -49,9 +49,17 @@ export async function analyzeField(params: {
   if (params.next_crop != null) form.append('next_crop', params.next_crop);
 
   let res: Response;
+  const token = (() => {
+    try {
+      return localStorage.getItem('agri_token');
+    } catch {
+      return null;
+    }
+  })();
   try {
     res = await fetch(`${API_BASE}/api/analyze`, {
       method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
       body: form,
       signal: params.signal,
     });

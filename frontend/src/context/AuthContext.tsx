@@ -80,6 +80,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!token) return;
     let active = true;
     fetch(`${API_BASE}/api/auth/me`, {
+      cache: 'no-store',
       headers: { Authorization: `Bearer ${token}` },
     })
       .then(async (res) => {
@@ -87,7 +88,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (res.ok) {
           const freshUser = (await res.json()) as User;
           rememberUser(freshUser, token);
-        } else if (res.status === 401) {
+        } else if (res.status === 401 || res.status === 403) {
           setToken(null);
           setUser(null);
           try {
@@ -147,7 +148,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const register = useCallback(
-    async (name: string, email: string, password: string, region = '') => {
+    async (name: string, email: string, password: string, region = '', phone = '') => {
       const normalizedEmail = email.trim().toLowerCase();
       const res = await fetch(`${API_BASE}/api/auth/register`, {
         method: 'POST',
@@ -156,6 +157,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           name: name.trim(),
           email: normalizedEmail,
           password,
+          phone: phone.trim() || null,
           region: region.trim() || null,
           role: 'farmer',
         }),
