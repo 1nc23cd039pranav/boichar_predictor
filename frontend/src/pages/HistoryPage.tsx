@@ -72,7 +72,7 @@ const MODULE_OPTIONS = [
 ];
 
 export const HistoryPage: React.FC = () => {
-  const { user, token } = useAuth();
+  const { user, token, logout } = useAuth();
   const [tab, setTab] = useState<'activity' | 'analyses'>('activity');
 
   const [moduleFilter, setModuleFilter] = useState('all');
@@ -103,6 +103,10 @@ export const HistoryPage: React.FC = () => {
       headers: { Authorization: `Bearer ${token}` },
     })
       .then((res) => {
+        if (res.status === 401 || res.status === 403) {
+          logout();
+          throw new Error('Session expired. Please sign in again.');
+        }
         if (!res.ok) throw new Error(`Failed to fetch activity (${res.status})`);
         return res.json() as Promise<UnifiedHistoryResponse>;
       })
@@ -123,7 +127,7 @@ export const HistoryPage: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [token, actKey, moduleFilter, actPage]);
+  }, [token, actKey, moduleFilter, actPage, logout]);
 
   useEffect(() => {
     if (!token || !anaKey) return;
@@ -136,6 +140,10 @@ export const HistoryPage: React.FC = () => {
       headers: { Authorization: `Bearer ${token}` },
     })
       .then((res) => {
+        if (res.status === 401 || res.status === 403) {
+          logout();
+          throw new Error('Session expired. Please sign in again.');
+        }
         if (!res.ok) throw new Error(`Failed to fetch history (${res.status})`);
         return res.json() as Promise<PaginatedAnalysesResponse | HistoryItem[]>;
       })
@@ -168,7 +176,7 @@ export const HistoryPage: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [token, anaKey, page, crop]);
+  }, [token, anaKey, page, crop, logout]);
 
   const actLoading = Boolean(token) && actFetch.key !== actKey;
   const actData = token && actFetch.key === actKey ? actFetch.data : null;

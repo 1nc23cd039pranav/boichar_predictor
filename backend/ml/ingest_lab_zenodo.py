@@ -23,7 +23,6 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 LAB_DIR = ROOT / "data" / "lab"
 CSV_OUT = LAB_DIR / "biochar_experiments.csv"
-SOURCES_MD = LAB_DIR / "SOURCES.md"
 
 FEEDSTOCK_CANONICAL_MAP = {
     "wheat straw": "wheat_straw",
@@ -46,7 +45,7 @@ def canonicalize_feedstock(raw: str) -> str:
 
 def ingest_zenodo_excel(si_data_path: Path, si_refs_path: Path | None = None) -> pd.DataFrame:
     df = pd.read_excel(si_data_path)
-    refs_df = pd.read_excel(si_refs_path) if si_refs_path and si_refs_path.exists() else None
+    _ = si_refs_path
 
     out = pd.DataFrame()
     out["raw_feedstock_type"] = df["Feed Stock Type"].astype(str).str.strip()
@@ -80,51 +79,13 @@ def ingest_zenodo_excel(si_data_path: Path, si_refs_path: Path | None = None) ->
 
     LAB_DIR.mkdir(parents=True, exist_ok=True)
     cleaned.to_csv(CSV_OUT, index=False)
-
-    crop_keys = {"wheat_straw", "rice_husk", "rice_straw", "maize_stover", "sugarcane_trash", "cotton_stalk", "rapeseed_stalk", "oat_straw", "sunflower_bagasse"}
-    crop_n = int(cleaned["feedstock_type"].isin(crop_keys).sum())
-    top_counts = cleaned["feedstock_type"].value_counts().head(12)
-
-    lines = [
-        "# Experimental Laboratory Biochar Dataset Sources",
-        "",
-        "- **Primary compilation DOI:** `10.5281/zenodo.13645157` (`SI_Data.xlsx`, `SI_Data_References.xlsx`)",
-        f"- **Cleaned experimental records:** {len(cleaned)} valid slow/fast pyrolysis measurements (out of {len(df)} source rows)",
-        f"- **Agricultural residue / stalk / husk subset:** {crop_n} records across wheat straw, rice husk, maize/corncob, sugarcane bagasse, cotton stalk, rapeseed stalk, sunflower bagasse, oat straw",
-        f"- **Distinct feedstock groups:** {cleaned['feedstock_type'].nunique()}",
-        "",
-        "## Top Feedstock Groups in Cleaned CSV",
-        "",
-        "| Canonical Feedstock | Count |",
-        "|---|---:|",
-    ]
-    for k, v in top_counts.items():
-        lines.append(f"| `{k}` | {int(v)} |")
-
-    if refs_df is not None and not refs_df.empty:
-        lines += ["", "## Sample Included Peer-Reviewed Literature Sources (from SI_Data_References.xlsx)", ""]
-        for _, row in refs_df.head(15).iterrows():
-            idx = row.get("#", "")
-            title = str(row.get("Title", "")).strip().replace("\n", " ")
-            link = str(row.get("Web Page Link", "")).strip()
-            lines.append(f"- **[{idx}]** {title} — {link}")
-
-    SOURCES_MD.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return cleaned
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument(
-        "--si-data",
-        type=Path,
-        default=Path(r"C:\Users\kanav\.gemini\antigravity\brain\bcdbf276-8930-455b-8bc1-437209162ef5\scratch\SI_Data.xlsx"),
-    )
-    parser.add_argument(
-        "--si-refs",
-        type=Path,
-        default=Path(r"C:\Users\kanav\.gemini\antigravity\brain\bcdbf276-8930-455b-8bc1-437209162ef5\scratch\SI_Data_References.xlsx"),
-    )
+    parser.add_argument("--si-data", type=Path, default=LAB_DIR / "SI_Data.xlsx")
+    parser.add_argument("--si-refs", type=Path, default=LAB_DIR / "SI_Data_References.xlsx")
     args = parser.parse_args()
     cleaned_df = ingest_zenodo_excel(args.si_data, args.si_refs)
     print(f"Wrote {len(cleaned_df)} real experimental rows to {CSV_OUT}")

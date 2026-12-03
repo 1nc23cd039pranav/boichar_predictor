@@ -18,6 +18,10 @@ function readStoredToken(): string | null {
 
 function readStoredUser(): User | null {
   try {
+    if (!readStoredToken()) {
+      localStorage.removeItem(USER_KEY);
+      return null;
+    }
     const raw = localStorage.getItem(USER_KEY);
     return raw ? (JSON.parse(raw) as User) : null;
   } catch {
@@ -100,27 +104,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [rememberUser]
   );
 
-  const adminLogin = useCallback(async (email: string, password: string) => {
-    const normalizedEmail = email.trim().toLowerCase();
-    const res = await fetch(`${API_BASE}/api/admin/login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: normalizedEmail, password }),
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({ detail: 'Admin login failed' }));
-      throw new Error(err.detail || 'Admin login failed');
-    }
-    const data = (await res.json()) as { access_token: string; user: User };
-    setToken(data.access_token);
-    setUser(data.user);
-    try {
-      localStorage.setItem(TOKEN_KEY, data.access_token);
-      localStorage.setItem(USER_KEY, JSON.stringify(data.user));
-    } catch {
-      // ignore storage errors
-    }
-  }, []);
+  const adminLogin = useCallback(
+    async (email: string, password: string) => {
+      const normalizedEmail = email.trim().toLowerCase();
+      const res = await fetch(`${API_BASE}/api/admin/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: normalizedEmail, password }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ detail: 'Admin login failed' }));
+        throw new Error(err.detail || 'Admin login failed');
+      }
+      const data = (await res.json()) as { access_token: string; user: User };
+      rememberUser(data.user, data.access_token);
+    },
+    [rememberUser]
+  );
 
   const register = useCallback(
     async (name: string, email: string, password: string, region = '', phone = '') => {

@@ -105,23 +105,6 @@ def create_field(
     }
 
 
-@router.delete("/fields/{field_id}", summary="Delete a registered field")
-def delete_field(
-    field_id: int,
-    db: Session = Depends(get_db),
-    user: Optional[dict] = Depends(get_current_user),
-):
-    init_db()
-    rec = db.query(FieldRecord).filter(FieldRecord.id == field_id).first()
-    if not rec:
-        raise HTTPException(status_code=404, detail="Field not found")
-    if rec.user_id is not None and (not user or (user["id"] != rec.user_id and user.get("role") != "admin")):
-        raise HTTPException(status_code=403, detail="Not authorized to delete this field")
-    db.delete(rec)
-    db.commit()
-    return {"status": "deleted", "id": field_id}
-
-
 @router.get("/fields/regional-summary", summary="Aggregated biomass by crop across registered fields")
 def regional_summary(db: Session = Depends(get_db)):
     init_db()
@@ -139,3 +122,20 @@ def regional_summary(db: Session = Depends(get_db)):
         "by_crop": {k: {"fields": int(v["fields"]), "area_ha": round(v["area_ha"], 2), "biomass_t": round(v["biomass_t"], 2)} for k, v in by_crop.items()},
         "note": "Aggregated strictly from user-registered field entries; no satellite yield claim implied.",
     }
+
+
+@router.delete("/fields/{field_id}", summary="Delete a registered field")
+def delete_field(
+    field_id: int,
+    db: Session = Depends(get_db),
+    user: Optional[dict] = Depends(get_current_user),
+):
+    init_db()
+    rec = db.query(FieldRecord).filter(FieldRecord.id == field_id).first()
+    if not rec:
+        raise HTTPException(status_code=404, detail="Field not found")
+    if rec.user_id is not None and (not user or (user["id"] != rec.user_id and user.get("role") != "admin")):
+        raise HTTPException(status_code=403, detail="Not authorized to delete this field")
+    db.delete(rec)
+    db.commit()
+    return {"status": "deleted", "id": field_id}

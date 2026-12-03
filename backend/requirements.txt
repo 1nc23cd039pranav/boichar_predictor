@@ -46,8 +46,8 @@ Pillow
 # ---- PDF generation ----
 reportlab
 
-# ---- AI advisory ----
-google-genai
+# ---- AI advisory & HTTP client ----
+httpx
 
 # ---- Environment / config ----
 python-dotenv

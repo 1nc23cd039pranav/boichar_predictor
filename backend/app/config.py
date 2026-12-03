@@ -53,18 +53,10 @@ if _raw_db_path:
 else:
     DATABASE_PATH = (DATA_DIR / "analysis.sqlite3").resolve()
 
-GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "").strip()
-GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
-GEMINI_BASE_URL: str = os.getenv("GEMINI_BASE_URL", "").strip()
-GOOGLE_GENAI_USE_VERTEXAI: str = os.getenv("GOOGLE_GENAI_USE_VERTEXAI", "").strip()
-VERTEXAI_PROJECT: str = os.getenv("VERTEXAI_PROJECT", "").strip()
-VERTEXAI_LOCATION: str = os.getenv("VERTEXAI_LOCATION", "us-central1").strip()
 GROQ_API_KEY: str = os.getenv("GROQ_API_KEY", "").strip()
-OPENROUTER_API_KEY: str = os.getenv("OPENROUTER_API_KEY", "").strip()
-OPENAI_API_KEY: str = os.getenv("OPENAI_API_KEY", "").strip()
-AI_FALLBACK_URL: str = os.getenv("AI_FALLBACK_URL", "").strip()
-AI_FALLBACK_KEY: str = os.getenv("AI_FALLBACK_KEY", "").strip()
-AI_FALLBACK_MODEL: str = os.getenv("AI_FALLBACK_MODEL", "").strip()
+GROQ_MODEL: str = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b").strip()
+GROQ_VISION_MODEL: str = os.getenv("GROQ_VISION_MODEL", "qwen/qwen3.8-27b").strip()
+GROQ_BASE_URL: str = os.getenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1/chat/completions").strip()
 CHECKPOINT_BASE_URL: str = os.getenv("CHECKPOINT_BASE_URL", "").strip()
 CORS_ORIGINS: list[str] = [
     origin.strip()

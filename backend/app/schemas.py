@@ -211,7 +211,7 @@ class ModelInfoResponse(BaseModel):
     mode:           RunMode
     benchmarks_note: str = (
         "Benchmark targets from the paper are aspirational, not measured against lab data. "
-        "See docs/results.md for actual measured values."
+        "See /api/research/metrics and README.md for actual measured values."
     )
     evidence: dict = Field(default_factory=dict)
 

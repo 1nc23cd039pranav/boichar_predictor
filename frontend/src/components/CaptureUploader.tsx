@@ -15,6 +15,7 @@ export interface CaptureUploaderProps {
     image: File;
     area_m2: number;
     stubble_height?: number;
+    language?: string;
   }) => void;
   onImageChange?: () => void;
   loading: boolean;
@@ -124,6 +125,7 @@ export const CaptureUploader: React.FC<CaptureUploaderProps> = ({
   const [dragging, setDragging] = useState(false);
   const [area, setArea] = useState('1');
   const [height, setHeight] = useState('');
+  const [language, setLanguage] = useState('en');
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [showGuide, setShowGuide] = useState(false);
   const [presetLoading, setPresetLoading] = useState(false);
@@ -235,6 +237,7 @@ export const CaptureUploader: React.FC<CaptureUploaderProps> = ({
       image: file,
       area_m2: Number(area),
       ...(height.trim() !== '' ? { stubble_height: Number(height) } : {}),
+      language,
     });
   };
 
@@ -424,6 +427,25 @@ export const CaptureUploader: React.FC<CaptureUploaderProps> = ({
             step="0.01"
             aria-describedby={errors.height ? 'height-input-error' : undefined}
           />
+        </FormField>
+
+        <FormField id="advisory-lang-input" label="Advisory language">
+          <select
+            id="advisory-lang-input"
+            className="field__input"
+            value={language}
+            onChange={(e) => setLanguage(e.target.value)}
+          >
+            <option value="en">English</option>
+            <option value="hi">Hindi (हिन्दी)</option>
+            <option value="pa">Punjabi (ਪੰਜਾਬੀ)</option>
+            <option value="mr">Marathi (मराठी)</option>
+            <option value="ta">Tamil (தமிழ்)</option>
+            <option value="te">Telugu (తెలుగు)</option>
+            <option value="kn">Kannada (ಕನ್ನಡ)</option>
+            <option value="bn">Bengali (বাংলা)</option>
+            <option value="gu">Gujarati (ગુજરાતી)</option>
+          </select>
         </FormField>
       </div>
 

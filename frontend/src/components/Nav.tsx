@@ -144,8 +144,14 @@ export const Nav: React.FC = () => {
                   >
                     History
                   </NavLink>
+                  <NavLink
+                    to="/farm-chat"
+                    className={({ isActive }) => `navbar__link ${isActive ? 'navbar__link--active' : ''}`}
+                  >
+                    Farm Chat
+                  </NavLink>
                   <div className="navbar__user-pill" title={`${user.email} (ID #${user.id})`}>
-                    <span className="navbar__user-name">{user.name.split(' ')[0]}</span>
+                    <span className="navbar__user-name">{(user.name || user.email || 'Farmer').trim().split(' ')[0]}</span>
                     <NavLink to="/profile" className="navbar__link" aria-label="User profile">
                       <UserIcon size={15} aria-hidden="true" />
                     </NavLink>
@@ -203,6 +209,9 @@ export const Nav: React.FC = () => {
               </NavLink>
               <NavLink to="/history" className="drawer-link" onClick={() => setMenuOpen(false)}>
                 History
+              </NavLink>
+              <NavLink to="/farm-chat" className="drawer-link" onClick={() => setMenuOpen(false)}>
+                Farm Chat
               </NavLink>
               <NavLink to="/settings" className="drawer-link" onClick={() => setMenuOpen(false)}>
                 Settings

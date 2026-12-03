@@ -317,6 +317,36 @@ def list_farmers(
     return _list_users_impl(search, status, region, role, admin_user, db)
 
 
+@router.get("/admin/farmers/csv", summary="Export registered farmers CSV for administrators")
+def export_farmers_csv(
+    admin_user: dict = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    init_db()
+    farmers = db.query(User).filter(User.role == "farmer").order_by(User.id.desc()).all()
+    enriched = _enrich_users(db, farmers)
+
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow([
+        "id", "name", "email", "phone", "role", "organization", "region", "preferred_crop",
+        "status", "is_active", "fields_count", "analyses_count", "total_area_ha", "total_biomass_t", "created_at",
+    ])
+    for f in enriched:
+        writer.writerow([
+            f["id"], f["name"], f["email"], f.get("phone") or "", f["role"],
+            f.get("organization") or "", f.get("region") or "", f.get("preferred_crop") or "",
+            f.get("status", "active"), f["is_active"], f["fields_count"], f["analyses_count"],
+            f["total_area_ha"], f["total_biomass_t"], f["created_at"],
+        ])
+
+    return Response(
+        content=output.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="registered_farmers.csv"'},
+    )
+
+
 def _get_farmer_detail_impl(farmer_id: int, db: Session) -> dict:
     init_db()
     u = db.query(User).filter(User.id == farmer_id).first()
@@ -574,36 +604,6 @@ def delete_farmer_by_admin(
     db: Session = Depends(get_db),
 ):
     return _delete_farmer_impl(farmer_id, admin_user, db)
-
-
-@router.get("/admin/farmers/csv", summary="Export registered farmers CSV for administrators")
-def export_farmers_csv(
-    admin_user: dict = Depends(require_admin),
-    db: Session = Depends(get_db),
-):
-    init_db()
-    farmers = db.query(User).filter(User.role == "farmer").order_by(User.id.desc()).all()
-    enriched = _enrich_users(db, farmers)
-
-    output = io.StringIO()
-    writer = csv.writer(output)
-    writer.writerow([
-        "id", "name", "email", "phone", "role", "organization", "region", "preferred_crop",
-        "status", "is_active", "fields_count", "analyses_count", "total_area_ha", "total_biomass_t", "created_at",
-    ])
-    for f in enriched:
-        writer.writerow([
-            f["id"], f["name"], f["email"], f.get("phone") or "", f["role"],
-            f.get("organization") or "", f.get("region") or "", f.get("preferred_crop") or "",
-            f.get("status", "active"), f["is_active"], f["fields_count"], f["analyses_count"],
-            f["total_area_ha"], f["total_biomass_t"], f["created_at"],
-        ])
-
-    return Response(
-        content=output.getvalue(),
-        media_type="text/csv",
-        headers={"Content-Disposition": 'attachment; filename="registered_farmers.csv"'},
-    )
 
 
 @router.get("/admin/analyses", summary="List persisted field analyses with linked farmer details")

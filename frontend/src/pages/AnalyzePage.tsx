@@ -2,7 +2,9 @@
  * AnalyzePage.tsx - Field image upload, real-time pipeline tracker, and results view.
  */
 import React, { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { CaptureUploader } from '../components/CaptureUploader';
+import { useAuth } from '../context/useAuth';
 import { ImageViewer } from '../components/ImageViewer';
 import { SpectralChart } from '../components/SpectralChart';
 import { MetricDashboard } from '../components/MetricDashboard';
@@ -33,6 +35,7 @@ const PIPELINE_STEPS: PipelineStep[] = [
 ];
 
 export const AnalyzePage: React.FC = () => {
+  const { user } = useAuth();
   const [pageState, setPageState] = useState<PageState>('idle');
   const [result, setResult] = useState<AnalysisResponse | null>(null);
   const [errorMsg, setErrorMsg] = useState<string>('');
@@ -290,6 +293,11 @@ export const AnalyzePage: React.FC = () => {
                           {(result.classification.confidence * 100).toFixed(0)}%)
                         </Badge>
                       )}
+                      {result.detections && result.detections.available && result.detections.instance_count > 0 && (
+                        <Badge variant="info">
+                          YOLO boxes: {result.detections.instance_count}
+                        </Badge>
+                      )}
                     </div>
                     <h2 style={{ fontSize: 'var(--text-xl)' }}>
                       Estimated biochar: {result.pyrolysis.biochar_yield.low.toFixed(1)}–
@@ -408,6 +416,20 @@ export const AnalyzePage: React.FC = () => {
                 pyrolysis={result.pyrolysis}
                 detectedVariety={result.detected_crop_variety}
               />
+
+              <Card variant="subtle">
+                <div className="split-row">
+                  <div>
+                    <h3>Have Follow-Up Farm Questions in Any Language?</h3>
+                    <p className="text-sm text-secondary">
+                      Open your Personal Farm Chat to discuss this scan, soil preparation, irrigation, pests, or crop rotation in English, हिन्दी, ਪੰਜਾਬੀ, and more.
+                    </p>
+                  </div>
+                  <Link to={user ? '/farm-chat' : '/login'} className="btn btn--outline">
+                    {user ? 'Ask Personal Farm Chat →' : 'Sign in for Farm Chat →'}
+                  </Link>
+                </div>
+              </Card>
 
               <hr className="divider" />
 

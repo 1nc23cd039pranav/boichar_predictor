@@ -70,7 +70,7 @@ interface Stats {
 const CROP_COLORS = ['#2f6240', '#48885c', '#6aad7e', '#8fc99f', '#b5dfc0'];
 
 export const DashboardPage: React.FC = () => {
-  const { user, token } = useAuth();
+  const { user, token, logout } = useAuth();
   const [fetchState, setFetchState] = useState<{
     token: string | null;
     data: Stats | null;
@@ -85,6 +85,10 @@ export const DashboardPage: React.FC = () => {
       headers: { Authorization: `Bearer ${token}` },
     })
       .then((r) => {
+        if (r.status === 401 || r.status === 403) {
+          logout();
+          throw new Error('Session expired. Please sign in again.');
+        }
         if (!r.ok) throw new Error(`Request failed (${r.status})`);
         return r.json() as Promise<Stats>;
       })
@@ -105,7 +109,7 @@ export const DashboardPage: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [token]);
+  }, [token, logout]);
 
   const loading = Boolean(token) && fetchState.token !== token;
   const stats = token && fetchState.token === token ? fetchState.data : null;

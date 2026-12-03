@@ -184,15 +184,15 @@ class TestPyrolysis:
 
 
 # ---------------------------------------------------------------------------
-# Gemini advisory tests (mocked)
+# Groq AI advisory tests (mocked)
 # ---------------------------------------------------------------------------
 
-class TestGeminiAdvisory:
-    """Tests for services/gemini_advisor.py."""
+class TestGroqAdvisory:
+    """Tests for services/ai_advisor.py."""
 
     def test_unavailable_when_no_key(self, monkeypatch):
-        monkeypatch.setattr("app.config.GEMINI_API_KEY", "")
-        import app.services.gemini_advisor as ga
+        monkeypatch.setattr("app.config.GROQ_API_KEY", "")
+        import app.services.ai_advisor as ga
         result = ga.get_advisory(
             crop="wheat", scr=0.5, dry_mass_kg=10.0,
             biochar_yield_kg=2.5, lcr=1.0, mc=0.2,
@@ -201,17 +201,18 @@ class TestGeminiAdvisory:
         )
         assert result["ai_generated"] is False
         assert result["advisory_error"] is not None
+        assert "GROQ_API_KEY" in result["advisory_error"]
         assert "Wheat Straw" in result["crop_handling"]
 
     def test_lcr_above_threshold_sets_flag(self):
-        from app.services.gemini_advisor import _apply_legume_rule
+        from app.services.ai_advisor import _apply_legume_rule
         from app.config import LCR_THRESHOLD
         flag, instruction = _apply_legume_rule(LCR_THRESHOLD + 0.1)
         assert flag is True
         assert "legume" in instruction.lower()
 
     def test_lcr_below_threshold_no_flag(self):
-        from app.services.gemini_advisor import _apply_legume_rule
+        from app.services.ai_advisor import _apply_legume_rule
         from app.config import LCR_THRESHOLD
         flag, instruction = _apply_legume_rule(LCR_THRESHOLD - 0.1)
         assert flag is False
@@ -219,7 +220,7 @@ class TestGeminiAdvisory:
 
     def test_live_json_parsing_varies_by_crop(self, monkeypatch):
         import json
-        import app.services.gemini_advisor as ga
+        import app.services.ai_advisor as ga
 
         def _fake_gen(prompt, **kwargs):
             if "Wheat Straw" in prompt:
@@ -246,9 +247,9 @@ class TestGeminiAdvisory:
                     "soil_impact": "Enhances silica & carbon retention.",
                     "caveats": "Screen only.",
                 }
-            return json.dumps(payload), "gemini-3.8-flash"
+            return json.dumps(payload), "openai/gpt-oss-120b"
 
-        monkeypatch.setattr(ga, "generate_gemini_content", _fake_gen)
+        monkeypatch.setattr(ga, "generate_groq_content", _fake_gen)
         w = ga.get_advisory(
             crop="wheat", scr=0.6, dry_mass_kg=12.0, biochar_yield_kg=3.2,
             lcr=1.6, mc=0.14, n_offset_pct=15.0, p_offset_pct=8.0,
@@ -373,9 +374,9 @@ class TestCropVisionAndSecurity:
         import json
         import app.services.crop_vision as cv_mod
 
-        def _fake_vision(contents, **kwargs):
+        def _fake_vision(prompt, **kwargs):
             # Distinguish images deterministically by encoded byte checksum in mock
-            raw = contents[0].inline_data.data
+            raw = kwargs.get("image_bytes") or b""
             if sum(raw[:20]) % 3 == 0:
                 return json.dumps({
                     "is_crop_or_residue_image": False,
@@ -385,7 +386,7 @@ class TestCropVisionAndSecurity:
                     "confidence": 0.92,
                     "visual_condition": "Flat uniform non-field texture.",
                     "non_crop_warning": "Uploaded image does not show agricultural crop residue.",
-                }), "gemini-3.8-flash"
+                }), "qwen/qwen3.8-27b"
             return json.dumps({
                 "is_crop_or_residue_image": True,
                 "canonical_crop": "rice",
@@ -393,21 +394,23 @@ class TestCropVisionAndSecurity:
                 "residue_type": "Scattered paddy straw",
                 "confidence": 0.89,
                 "visual_condition": "Dense pale golden straw with damp lower soil.",
-                "non_crop_warning": None,
-            }), "gemini-3.8-flash"
+                "non_crop_warning": "N/A",
+            }), "qwen/qwen3.8-27b"
 
-        monkeypatch.setattr(cv_mod, "generate_gemini_content", _fake_vision)
+        monkeypatch.setattr(cv_mod, "generate_groq_content", _fake_vision)
         img = np.random.randint(30, 220, (120, 120, 3), dtype=np.uint8)
         out = cv_mod.auto_detect_crop_and_residue(img)
         assert "detected_crop_variety" in out
         assert out["crop"] in (cv_mod.CropType.rice, cv_mod.CropType.unknown)
         assert 0.0 <= out["detection_confidence"] <= 1.0
+        if out["is_crop_image"]:
+            assert out["non_crop_warning"] is None
 
         # Check offline flat texture heuristic flags non-crop when vision unavailable
         def _fail_vision(*args, **kwargs):
-            raise cv_mod.GeminiUnavailableError("offline")
+            raise cv_mod.GroqUnavailableError("offline")
 
-        monkeypatch.setattr(cv_mod, "generate_gemini_content", _fail_vision)
+        monkeypatch.setattr(cv_mod, "generate_groq_content", _fail_vision)
         flat = np.full((100, 100, 3), 180, dtype=np.uint8)
         flat_out = cv_mod.auto_detect_crop_and_residue(flat)
         assert flat_out["is_crop_image"] is False
@@ -650,42 +653,68 @@ class TestCropVisionAndSecurity:
                 db.delete(temp_log)
                 db.commit()
 
-    def test_vertex_express_routing_and_location_error_fallback(self, monkeypatch):
+    def test_groq_client_model_fallback_and_vision_routing(self, monkeypatch):
         import app.config as cfg
-        import app.services.gemini_client as gc
+        import app.services.groq_client as gc
 
-        monkeypatch.setattr(cfg, "GEMINI_API_KEY", "AQ.FakeVertexExpressKey123456789012345678901234567890")
-        monkeypatch.setattr(cfg, "GOOGLE_GENAI_USE_VERTEXAI", "")
-        monkeypatch.setattr(cfg, "GEMINI_BASE_URL", "")
-        monkeypatch.setattr(cfg, "GROQ_API_KEY", "")
-        monkeypatch.setattr(cfg, "OPENROUTER_API_KEY", "")
-        monkeypatch.setattr(cfg, "OPENAI_API_KEY", "")
-        monkeypatch.setattr(cfg, "AI_FALLBACK_URL", "")
+        monkeypatch.setattr(cfg, "GROQ_API_KEY", "gsk_FakeGroqKey1234567890")
+        monkeypatch.setattr(cfg, "GROQ_MODEL", "openai/gpt-oss-120b")
+        monkeypatch.setattr(cfg, "GROQ_VISION_MODEL", "qwen/qwen3.8-27b")
 
-        seen_vertex_flags: list[bool] = []
+        seen_calls: list[tuple[str, dict]] = []
 
-        class _FakeClient:
-            def __init__(self, **kwargs):
-                seen_vertex_flags.append(bool(kwargs.get("vertexai")))
+        class _FakeResponse:
+            def __init__(self, status_code: int, body: dict):
+                self.status_code = status_code
+                self._body = body
+                self.text = str(body)
 
-            class models:
-                @staticmethod
-                def generate_content(**kwargs):
-                    raise RuntimeError("400 FAILED_PRECONDITION. {'error': {'code': 400, 'message': 'User location is not supported for the API use.', 'status': 'FAILED_PRECONDITION'}}")
+            @property
+            def is_success(self) -> bool:
+                return 200 <= self.status_code < 300
 
-        monkeypatch.setattr(gc.genai, "Client", _FakeClient)
-        import pytest
-        with pytest.raises(gc.GeminiUnavailableError) as exc:
-            gc.generate_gemini_content("test prompt")
-        assert seen_vertex_flags and all(seen_vertex_flags)
-        assert "Vertex AI Express" in str(exc.value)
-        assert "{'error'" not in str(exc.value)
+            def json(self):
+                return self._body
+
+        def _fake_post(url, headers=None, json=None, timeout=None):
+            seen_calls.append((url, json))
+            if json["model"] == "openai/gpt-oss-120b":
+                return _FakeResponse(429, {"error": {"message": "rate_limit_exceeded"}})
+            if json["model"] == "openai/gpt-oss-20b":
+                return _FakeResponse(
+                    200,
+                    {"choices": [{"message": {"content": '{"recommended_crop": "Chickpea"}'}}]},
+                )
+            if json["model"] == "qwen/qwen3.8-27b":
+                return _FakeResponse(
+                    200,
+                    {"choices": [{"message": {"content": '{"is_crop_or_residue_image": true}'}}]},
+                )
+            return _FakeResponse(404, {"error": {"message": "model_not_found"}})
+
+        monkeypatch.setattr(gc.httpx, "post", _fake_post)
+
+        txt, model_used = gc.generate_groq_content("test prompt", response_mime_type="application/json")
+        assert model_used == "openai/gpt-oss-20b"
+        assert "Chickpea" in txt
+        assert [c[1]["model"] for c in seen_calls] == ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]
+
+        seen_calls.clear()
+        vtxt, vmodel = gc.generate_groq_content(
+            "inspect image",
+            image_bytes=b"\xff\xd8\xff",
+            response_mime_type="application/json",
+        )
+        assert vmodel == "qwen/qwen3.8-27b"
+        assert "is_crop_or_residue_image" in vtxt
+        assert seen_calls[0][1]["reasoning_effort"] == "none"
+        assert seen_calls[0][1]["max_tokens"] == 350
 
     def test_crop_vision_does_not_false_reject_when_classifier_missing(self, monkeypatch):
         import app.services.crop_vision as cv_mod
 
         def _fail_vision(*args, **kwargs):
-            raise cv_mod.GeminiUnavailableError("offline")
+            raise cv_mod.GroqUnavailableError("offline")
 
         def _missing_ckpt(*args, **kwargs):
             return {
@@ -699,7 +728,7 @@ class TestCropVisionAndSecurity:
                 "note": "missing",
             }
 
-        monkeypatch.setattr(cv_mod, "generate_gemini_content", _fail_vision)
+        monkeypatch.setattr(cv_mod, "generate_groq_content", _fail_vision)
         monkeypatch.setattr(cv_mod, "classify_residue", _missing_ckpt)
 
         # Crisp textured straw-colored image must NOT be rejected just because checkpoint weights are absent
@@ -712,6 +741,14 @@ class TestCropVisionAndSecurity:
         assert out["non_crop_warning"] is None
         assert out["detection_source"] == "offline_agronomic_cue"
         assert out["detection_confidence"] >= 0.5
+
+        # Soft-focus / low-contrast field residue with nonzero segmentation mask must NOT be falsely rejected offline
+        soft_field = np.full((120, 120, 3), (120, 155, 180), dtype=np.uint8)
+        soft_field[::2, :] = (128, 163, 188)
+        mask = np.full((120, 120), 255, dtype=np.uint8)
+        soft_out = cv_mod.auto_detect_crop_and_residue(soft_field, residue_mask=mask)
+        assert soft_out["is_crop_image"] is True
+        assert soft_out["non_crop_warning"] is None
 
     def test_spectral_calibration_avoids_mc_floor_clamp_and_differentiates_crops(self):
         from app.services.spectral_gan import predict_spectrum
@@ -805,33 +842,86 @@ class TestCropVisionAndSecurity:
                 db.query(model_cls).filter(model_cls.user_id.is_(None)).delete(synchronize_session=False)
             db.commit()
 
-    def test_403_permission_denied_breaks_immediately_with_clear_message(self, monkeypatch):
+    def test_groq_403_permission_denied_breaks_immediately_with_clear_message(self, monkeypatch):
         import pytest
         import app.config as cfg
-        import app.services.gemini_client as gc
+        import app.services.groq_client as gc
 
-        monkeypatch.setattr(cfg, "GEMINI_API_KEY", "AQ.FakeExpressKey403Test1234567890123456789012345678")
-        monkeypatch.setattr(cfg, "GEMINI_MODEL", "gemini-3.8-flash")
-        monkeypatch.setattr(cfg, "GROQ_API_KEY", "")
-        monkeypatch.setattr(cfg, "OPENROUTER_API_KEY", "")
-        monkeypatch.setattr(cfg, "OPENAI_API_KEY", "")
-        monkeypatch.setattr(cfg, "AI_FALLBACK_URL", "")
+        monkeypatch.setattr(cfg, "GROQ_API_KEY", "gsk_Fake403TestKey1234567890")
+        monkeypatch.setattr(cfg, "GROQ_MODEL", "openai/gpt-oss-120b")
 
         called_models: list[str] = []
 
-        class _Fake403Client:
-            def __init__(self, **kwargs):
-                pass
+        class _Fake403Response:
+            status_code = 403
+            is_success = False
+            text = '{"error":{"message":"Invalid API Key"}}'
 
-            class models:
-                @staticmethod
-                def generate_content(**kwargs):
-                    called_models.append(kwargs["model"])
-                    raise RuntimeError("403 PERMISSION_DENIED.")
+        def _fake_post(url, headers=None, json=None, timeout=None):
+            called_models.append(json["model"])
+            return _Fake403Response()
 
-        monkeypatch.setattr(gc.genai, "Client", _Fake403Client)
-        with pytest.raises(gc.GeminiUnavailableError) as exc:
-            gc.generate_gemini_content("hello")
-        assert called_models == ["gemini-3.8-flash", "gemini-3.8-flash"]
-        assert "403 PERMISSION_DENIED" in str(exc.value)
-        assert "Vertex AI API & billing" in str(exc.value)
+        monkeypatch.setattr(gc.httpx, "post", _fake_post)
+        with pytest.raises(gc.GroqUnavailableError) as exc:
+            gc.generate_groq_content("hello")
+        assert called_models == ["openai/gpt-oss-120b"]
+        assert "GROQ_API_KEY" in str(exc.value)
+
+    def test_vision_classifier_ensemble_and_non_crop_gate(self, monkeypatch):
+        import app.services.crop_vision as cv_mod
+
+        # 1) When Groq Vision outputs unknown/generic while local EfficientNet is confident, ensemble rescues it
+        def _generic_vision(*args, **kwargs):
+            return (
+                '{"is_crop_or_residue_image": true, "canonical_crop": "unknown", '
+                '"detected_crop_variety": "Mixed Crop Residue", "residue_type": "Scattered dry straw", '
+                '"confidence": 0.6, "visual_condition": "Dry scattered stalks.", "non_crop_warning": null}',
+                "qwen/qwen3.8-27b",
+            )
+
+        def _confident_rice(*args, **kwargs):
+            return {
+                "predicted_category": "rice_straw",
+                "confidence": 0.84,
+                "is_supported": True,
+                "alternatives": [
+                    {"category": "rice_straw", "confidence": 0.84},
+                    {"category": "wheat_straw", "confidence": 0.08},
+                ],
+                "probabilities": {"rice_straw": 0.84, "wheat_straw": 0.08, "maize_stover": 0.03, "sugarcane_trash": 0.02, "rice_husk": 0.02, "other_residue": 0.01},
+                "model_version": "efficientnet-b0-multiscale-test",
+                "threshold": 0.42,
+            }
+
+        monkeypatch.setattr(cv_mod, "generate_groq_content", _generic_vision)
+        monkeypatch.setattr(cv_mod, "classify_residue", _confident_rice)
+        monkeypatch.setattr(cv_mod, "detect_residues", lambda *a, **kw: {"available": False, "instance_count": 0, "detections": []})
+
+        sample = np.full((120, 120, 3), (95, 165, 195), dtype=np.uint8)
+        res = cv_mod.auto_detect_crop_and_residue(sample)
+        assert res["is_crop_image"] is True
+        assert res["crop"] == cv_mod.CropType.rice
+        assert "ensemble" in res["detection_source"]
+        assert res["detection_confidence"] >= 0.7
+
+        # 2) When Groq is offline AND trained classifier sees NO confident residue & zero cover, reject cleanly (no fake wheat fallback)
+        monkeypatch.setattr(cv_mod, "generate_groq_content", lambda *a, **kw: (_ for _ in ()).throw(cv_mod.GroqUnavailableError("429")))
+        monkeypatch.setattr(
+            cv_mod,
+            "classify_residue",
+            lambda *a, **kw: {
+                "predicted_category": "unknown",
+                "confidence": 0.35,
+                "is_supported": False,
+                "alternatives": [],
+                "probabilities": {"other_residue": 0.35, "wheat_straw": 0.2},
+                "model_version": "efficientnet-b0-multiscale-test",
+                "threshold": 0.42,
+            },
+        )
+        non_residue = np.random.default_rng(1).integers(20, 220, (120, 120, 3), dtype=np.uint8)
+        neg_mask = np.zeros((120, 120), dtype=np.uint8)
+        neg = cv_mod.auto_detect_crop_and_residue(non_residue, residue_mask=neg_mask)
+        assert neg["is_crop_image"] is False
+        assert neg["crop"] == cv_mod.CropType.unknown
+        assert neg["non_crop_warning"] is not None

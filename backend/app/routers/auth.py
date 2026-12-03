@@ -122,8 +122,6 @@ def seed_admin_if_missing() -> None:
             if changed or extra_admins:
                 existing.updated_at = _utcnow_iso()
                 db.commit()
-            elif extra_admins:
-                db.commit()
             return
 
         now_iso = _utcnow_iso()

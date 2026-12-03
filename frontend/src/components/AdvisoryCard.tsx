@@ -23,14 +23,7 @@ const ADVISORY_TABS: TabItem<AdvisoryTab>[] = [
 ];
 
 function formatAdvisoryError(raw?: string | null): string {
-  if (!raw) return 'Live Gemini AI was unreachable for this run.';
-  const low = raw.toLowerCase();
-  if (low.includes('user location is not supported') || low.includes('failed_precondition')) {
-    return (
-      'Live Gemini AI was blocked for the backend server location (400 FAILED_PRECONDITION). ' +
-      'Set a Vertex AI Express key (AQ.*), redeploy the backend in a supported US region (Oregon/Ohio), or add GROQ_API_KEY / OPENROUTER_API_KEY.'
-    );
-  }
+  if (!raw) return 'Live Groq AI was unreachable for this run.';
   return raw.replace(/\s*\{'error':[\s\S]*$/i, '').trim() || raw;
 }
 
@@ -127,7 +120,7 @@ export const AdvisoryCard: React.FC<AdvisoryCardProps> = ({
         <Tabs items={ADVISORY_TABS} activeId={activeTab} onChange={setActiveTab} ariaLabel="Advisory views" />
 
         {!advisory.ai_generated && (
-          <Alert variant="warning" title="Live Gemini AI Advisory Temporarily Unavailable">
+          <Alert variant="warning" title="Live AI Advisory Temporarily Unavailable">
             <span>{formatAdvisoryError(advisory.advisory_error)} Showing a deterministic metric-specific screening summary for this photo.</span>
             {advisory.advisory_error && advisory.advisory_error.includes('{') && (
               <details style={{ marginTop: 6 }}>

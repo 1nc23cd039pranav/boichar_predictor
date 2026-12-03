@@ -36,6 +36,7 @@ const MapPage = lazy(() => import('./pages/MapPage').then((m) => ({ default: m.M
 const ReportsPage = lazy(() => import('./pages/ReportsPage').then((m) => ({ default: m.ReportsPage })));
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 const AdminResearchPage = lazy(() => import('./pages/AdminResearchPage').then((m) => ({ default: m.AdminResearchPage })));
+const FarmChatPage = lazy(() => import('./pages/FarmChatPage').then((m) => ({ default: m.FarmChatPage })));
 
 function RouteFallback() {
   return (
@@ -84,7 +85,7 @@ function AppLayout() {
 }
 
 function RequireAuth({ children }: { children: ReactNode }) {
-  const { user, loading } = useAuth();
+  const { user, token, loading } = useAuth();
   if (loading) {
     return (
       <div className="page-center">
@@ -92,7 +93,7 @@ function RequireAuth({ children }: { children: ReactNode }) {
       </div>
     );
   }
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user || !token) return <Navigate to="/login" replace />;
   return <>{children}</>;
 }
 
@@ -123,6 +124,14 @@ const router = createBrowserRouter([
         element: (
           <RequireAuth>
             <HistoryPage />
+          </RequireAuth>
+        ),
+      },
+      {
+        path: 'farm-chat',
+        element: (
+          <RequireAuth>
+            <FarmChatPage />
           </RequireAuth>
         ),
       },

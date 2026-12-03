@@ -432,3 +432,75 @@ def test_farmer_dashboard_and_my_history_isolated():
     assert h1["total"] >= 2
     assert d2["activity_counts"]["total"] == 0
     assert h2["total"] == 0
+
+
+def test_personal_multilingual_farmer_chat_isolation_and_grounding(monkeypatch):
+    import app.services.farmer_chatbot as fc_mod
+
+    # Unauthenticated access is blocked (personal per farmer)
+    assert client.get("/api/farmer-chat/conversations").status_code == 401
+    assert client.post("/api/farmer-chat", json={"message": "Hello"}).status_code == 401
+
+    f1_email = f"chat1_{uuid.uuid4().hex[:8]}@example.com"
+    f2_email = f"chat2_{uuid.uuid4().hex[:8]}@example.com"
+    r1 = client.post("/api/auth/register", json={"email": f1_email, "password": "secret123", "name": "Chat Farmer 1", "region": "Punjab"})
+    r2 = client.post("/api/auth/register", json={"email": f2_email, "password": "secret123", "name": "Chat Farmer 2", "region": "Bihar"})
+    tok1 = r1.json()["access_token"]
+    tok2 = r2.json()["access_token"]
+
+    # Farmer 1 adds a real field; Farmer 2 has no records
+    assert client.post(
+        "/api/fields",
+        headers={"Authorization": f"Bearer {tok1}"},
+        json={"name": "Satluj Plot A", "crop_type": "wheat", "area_ha": 3.0, "latitude": 30.9, "longitude": 75.8, "soil_type": "loamy"},
+    ).status_code == 200
+
+    captured_prompts: list[str] = []
+
+    def _fake_groq(prompt, **kwargs):
+        captured_prompts.append(prompt)
+        return (
+            '{"reply": "आपके Satluj Plot A (3.0 ha wheat) के लिए बायोचार को कम्पोस्ट के साथ मिलाकर डालें।",'
+            '"detected_language": "Hindi",'
+            '"confidence_tier": "grounded_in_farm_records",'
+            '"grounded_facts_used": ["Field: Satluj Plot A (3.0 ha wheat)"],'
+            '"missing_data_or_caveats": ["Soil NPK lab test not on file"],'
+            '"follow_up_questions": ["क्या आपके पास मिट्टी की pH रिपोर्ट है?"]}',
+            "openai/gpt-oss-120b",
+        )
+
+    monkeypatch.setattr(fc_mod, "generate_groq_content", _fake_groq)
+
+    # Admin blocked from farmer chat
+    a_res = client.post("/api/admin/login", json={"email": "admin@agribiochar.local", "password": "Admin@12345"})
+    a_tok = a_res.json()["access_token"]
+    assert client.post("/api/farmer-chat", headers={"Authorization": f"Bearer {a_tok}"}, json={"message": "hi"}).status_code == 403
+
+    # Farmer 1 chat succeeds & persists thread
+    chat1 = client.post(
+        "/api/farmer-chat",
+        headers={"Authorization": f"Bearer {tok1}"},
+        json={"message": "मेरे खेत की गेहूं की पराली के बारे में बताएं", "language": "hi"},
+    )
+    assert chat1.status_code == 200
+    body1 = chat1.json()
+    conv_id = body1["conversation_id"]
+    assert body1["detected_language"] == "Hindi"
+    assert body1["confidence_tier"] == "grounded_in_farm_records"
+    assert "Satluj Plot A" in captured_prompts[0]
+    assert len(body1["grounded_facts_used"]) == 1
+
+    # Farmer 2 CANNOT see, post to, or delete Farmer 1's conversation
+    assert client.get(f"/api/farmer-chat/conversations/{conv_id}", headers={"Authorization": f"Bearer {tok2}"}).status_code == 403
+    assert client.post(
+        "/api/farmer-chat",
+        headers={"Authorization": f"Bearer {tok2}"},
+        json={"message": "Continue", "conversation_id": conv_id},
+    ).status_code == 403
+    assert client.delete(f"/api/farmer-chat/conversations/{conv_id}", headers={"Authorization": f"Bearer {tok2}"}).status_code == 403
+
+    # Farmer 1 lists & deletes own conversation cleanly
+    listed1 = client.get("/api/farmer-chat/conversations", headers={"Authorization": f"Bearer {tok1}"})
+    assert listed1.status_code == 200
+    assert any(c["id"] == conv_id for c in listed1.json()["conversations"])
+    assert client.delete(f"/api/farmer-chat/conversations/{conv_id}", headers={"Authorization": f"Bearer {tok1}"}).status_code == 200

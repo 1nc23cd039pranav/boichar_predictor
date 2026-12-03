@@ -87,6 +87,13 @@ def _ensure_column(conn, insp, table_name: str, col_name: str, sqlite_ddl: str, 
         conn.execute(text(ddl))
 
 
+def _ensure_index(conn, insp, table_name: str, index_name: str, columns_sql: str, unique: bool = False) -> None:
+    existing_names = {idx["name"] for idx in insp.get_indexes(table_name) if idx.get("name")}
+    if index_name not in existing_names:
+        uniq = "UNIQUE " if unique else ""
+        conn.execute(text(f"CREATE {uniq}INDEX IF NOT EXISTS {index_name} ON {table_name} ({columns_sql})"))
+
+
 def init_db() -> None:
     """Create missing tables safely (checkfirst=True) and run dialect-safe column upgrades."""
     import app.db.models  # noqa: F401
@@ -105,11 +112,14 @@ def init_db() -> None:
                 _ensure_column(conn, insp, "users", "is_active", "ALTER TABLE users ADD COLUMN is_active BOOLEAN NOT NULL DEFAULT 1", "ALTER TABLE users ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE")
                 _ensure_column(conn, insp, "users", "status", "ALTER TABLE users ADD COLUMN status VARCHAR(24) NOT NULL DEFAULT 'active'", "ALTER TABLE users ADD COLUMN IF NOT EXISTS status VARCHAR(24) NOT NULL DEFAULT 'active'")
                 _ensure_column(conn, insp, "users", "updated_at", "ALTER TABLE users ADD COLUMN updated_at VARCHAR(64)", "ALTER TABLE users ADD COLUMN IF NOT EXISTS updated_at VARCHAR(64)")
+                _ensure_index(conn, insp, "users", "ix_users_email", "email", unique=True)
 
             if "analysis_logs" in tables:
                 _ensure_column(conn, insp, "analysis_logs", "user_id", "ALTER TABLE analysis_logs ADD COLUMN user_id INTEGER REFERENCES users(id)", "ALTER TABLE analysis_logs ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(id) ON DELETE SET NULL")
                 _ensure_column(conn, insp, "analysis_logs", "detected_crop_variety", "ALTER TABLE analysis_logs ADD COLUMN detected_crop_variety VARCHAR(140)", "ALTER TABLE analysis_logs ADD COLUMN IF NOT EXISTS detected_crop_variety VARCHAR(140)")
                 _ensure_column(conn, insp, "analysis_logs", "advisory_json", "ALTER TABLE analysis_logs ADD COLUMN advisory_json TEXT", "ALTER TABLE analysis_logs ADD COLUMN IF NOT EXISTS advisory_json TEXT")
+                _ensure_index(conn, insp, "analysis_logs", "ix_analysis_logs_user_id", "user_id")
+                _ensure_index(conn, insp, "analysis_logs", "ix_analysis_logs_created_at", "created_at")
 
         check_db_health()
     except Exception as exc:

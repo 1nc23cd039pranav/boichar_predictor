@@ -31,7 +31,7 @@ from app.services.calibration import detect_and_calibrate
 from app.services.segmentation import segment_field
 from app.services.spectral_gan import predict_spectrum
 from app.services.pyrolysis import compute_yield
-from app.services.gemini_advisor import get_advisory
+from app.services.ai_advisor import get_advisory
 from app.services.report import generate_report
 
 
@@ -117,7 +117,7 @@ def run_demo():
         p_offset_pct=pyro_out.p_offset_pct,
     )
     print(f"      Recommended Crop:         {adv_out['recommended_crop']}")
-    print(f"      Advisory Mode:            {'AI Generated' if not adv_out.get('is_fallback') else 'Fallback Rule-Based'}")
+    print(f"      Advisory Mode:            {'AI Generated' if adv_out.get('ai_generated') else 'Fallback Rule-Based'}")
     print(f"      Reasoning Summary:        {adv_out['reasoning'][:120]}...")
 
     # 7. Generate PDF Report

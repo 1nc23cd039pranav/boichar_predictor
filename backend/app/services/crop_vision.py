@@ -1,7 +1,7 @@
 """
 crop_vision.py - Automatic agricultural crop variety & residue detection from field images.
-Combines local EfficientNet-B0 residue classification with Gemini multimodal vision so users
-never have to manually pre-select a crop variety before uploading a photo.
+Fuses multi-crop EfficientNet-B0 classification, YOLO11n residue box detection,
+ResNet-50 segmentation ROI guidance, and Groq multimodal vision into calibrated predictions.
 """
 from __future__ import annotations
 
@@ -10,14 +10,14 @@ from typing import Optional
 
 import cv2
 import numpy as np
-from google.genai import types
 
 from app.schemas import CropType
 from app.services.classification import classify_residue
-from app.services.gemini_client import (
-    GeminiUnavailableError,
+from app.services.detection import detect_residues
+from app.services.groq_client import (
+    GroqUnavailableError,
     extract_json_object,
-    generate_gemini_content,
+    generate_groq_content,
 )
 
 logger = logging.getLogger("biochar.crop_vision")
@@ -31,6 +31,14 @@ CATEGORY_TO_CANONICAL: dict[str, tuple[CropType, str]] = {
     "other_residue": (CropType.unknown, "Mixed / Other Crop Residue"),
 }
 
+CANONICAL_TO_CATEGORY: dict[CropType, str] = {
+    CropType.wheat: "wheat_straw",
+    CropType.rice: "rice_straw",
+    CropType.maize: "maize_stover",
+    CropType.sugarcane: "sugarcane_trash",
+    CropType.rice_husk: "rice_husk",
+}
+
 CROP_DISPLAY_NAMES: dict[str, str] = {
     "wheat": "Wheat Straw / Stubble",
     "rice": "Rice Paddy Straw",
@@ -40,27 +48,60 @@ CROP_DISPLAY_NAMES: dict[str, str] = {
     "unknown": "Mixed / Unclassified Crop Residue",
 }
 
-VISION_CLASSIFICATION_PROMPT = """
-You are an agronomic computer-vision classifier inspecting a photograph uploaded to a crop-residue & biochar analysis platform.
-Examine the image carefully and return strictly valid JSON (no markdown fences) with these exact keys:
+DEFAULT_MORPHOLOGY: dict[str, str] = {
+    "wheat": "Wheat straw swath / standing stubble",
+    "rice": "Scattered rice paddy straw / bund residue",
+    "maize": "Coarse woody maize stover & cob husks",
+    "sugarcane": "Fibrous sugarcane trash leaves / bagasse",
+    "rice_husk": "Milled rice husk / fine chaff",
+    "unknown": "Post-harvest agricultural crop residue",
+}
+
+GENERIC_VARIETY_TOKENS = (
+    "non-agricultural",
+    "unclear",
+    "mixed",
+    "unclassified",
+    "unknown",
+    "crop residue",
+    "agricultural scene",
+)
+
+VISION_CLASSIFICATION_PROMPT_BASE = """Inspect this photo for an agricultural crop-residue & biochar system and return JSON only (no markdown):
 {
   "is_crop_or_residue_image": true or false,
   "canonical_crop": "wheat" | "rice" | "maize" | "sugarcane" | "rice_husk" | "unknown",
-  "detected_crop_variety": "Concise human-readable crop/variety label e.g. 'Wheat Straw', 'Rice Paddy Straw', 'Maize Stover', 'Sugarcane Trash', 'Rice Husk', 'Mustard Stalks', or 'Non-Agricultural Scene'",
-  "residue_type": "e.g. 'Standing harvested stubble', 'Scattered loose straw', 'Milled rice husk pile', 'Chopped maize stalks', or 'None'",
-  "confidence": float between 0.0 and 1.0,
-  "visual_condition": "1-2 short factual sentences describing visible straw density, color/dryness cues, scorching, or bare soil background in THIS specific image.",
-  "non_crop_warning": null or "Short factual warning if the photo is NOT an agricultural crop/residue scene (e.g. portrait, indoor object, blank surface, screenshot) or is too blurry/ambiguous to classify reliably."
+  "detected_crop_variety": "Specific label e.g. 'Wheat Straw', 'Rice Paddy Straw', 'Maize Stover', 'Sugarcane Trash', 'Rice Husk', 'Mustard Stalks', or 'Non-Agricultural Scene'",
+  "residue_type": "e.g. 'Standing stubble', 'Tangled paddy straw pile', 'Coarse corn cobs & stalks', 'Fibrous cane trash', 'Milled rice hulls', or 'None'",
+  "confidence": 0.0 to 1.0,
+  "visual_condition": "1 short factual sentence describing texture, dryness/moisture cues, scorching, or soil background.",
+  "non_crop_warning": null or "Short reason ONLY when is_crop_or_residue_image is false."
 }
+Visual distinction rules:
+- Check non-agricultural scenes FIRST (portraits, animals, produce bowls/market fruit, indoor desks, screenshots, blank backgrounds -> is_crop_or_residue_image=false, canonical_crop="unknown").
+- wheat: hollow straight golden stalks, cut cereal stubble rows, crisp golden chaff.
+- rice: finer pale-yellow/tan tangled paddy straw or bund/heap straw.
+- maize: thick segmented stalks, broad husks, corn cobs/stover.
+- sugarcane: long flat fibrous dry cane leaves or shredded bagasse.
+- rice_husk: uniform fine boat-shaped milled grain hulls.
+- Other real crop residues (cotton, mustard, soybean, pulse stalks): canonical_crop="unknown", exact crop in detected_crop_variety.
+- If is_crop_or_residue_image=true, non_crop_warning MUST be null.""".strip()
 
-Rules:
-- Choose canonical_crop ONLY from: wheat, rice, maize, sugarcane, rice_husk, unknown.
-- Map wheat/barley/oat straw -> "wheat"; paddy/rice straw -> "rice"; corn/maize stalks/cobs -> "maize"; cane trash/leaves -> "sugarcane"; loose rice hulls/chaff -> "rice_husk". For other genuine crops (cotton, mustard, soybean stalks) set canonical_crop to "unknown" and put the true name in detected_crop_variety.
-- Be completely honest: if this is NOT crop or agricultural field residue (e.g. indoor desk, document, flat solid test patch with no plant structure), set "is_crop_or_residue_image": false cleanly.
-""".strip()
+
+def _build_vision_prompt(
+    cls_raw: dict,
+    residue_frac: float,
+    det_out: Optional[dict],
+) -> str:
+    # Keep vision independent of CNN class labels to prevent scale/class anchoring;
+    # only share objective pixel cover fraction when segmentation detected meaningful cover.
+    del cls_raw, det_out
+    if residue_frac >= 0.05:
+        return VISION_CLASSIFICATION_PROMPT_BASE + f"\nPixel segmentation note: ~{residue_frac * 100:.0f}% segmented residue cover detected (still verify whether the scene is agricultural first)."
+    return VISION_CLASSIFICATION_PROMPT_BASE
 
 
-def _encode_vision_jpeg(bgr: np.ndarray, max_dim: int = 1024) -> bytes:
+def _encode_vision_jpeg(bgr: np.ndarray, max_dim: int = 384) -> bytes:
     h, w = bgr.shape[:2]
     longest = max(h, w)
     if longest > max_dim and longest > 0:
@@ -70,26 +111,32 @@ def _encode_vision_jpeg(bgr: np.ndarray, max_dim: int = 1024) -> bytes:
             (max(1, int(round(w * scale))), max(1, int(round(h * scale)))),
             interpolation=cv2.INTER_AREA,
         )
-    ok, buf = cv2.imencode(".jpg", bgr, [cv2.IMWRITE_JPEG_QUALITY, 85])
+    ok, buf = cv2.imencode(".jpg", bgr, [cv2.IMWRITE_JPEG_QUALITY, 78])
     if not ok:
         raise ValueError("Failed to encode image for multimodal classification")
     return buf.tobytes()
 
 
 def _map_canonical_crop(raw_val: str) -> CropType:
-    cleaned = (raw_val or "").strip().lower().replace(" ", "_")
+    cleaned = (raw_val or "").strip().lower().replace("-", "_").replace(" ", "_")
     alias_map = {
         "wheat": CropType.wheat,
         "wheat_straw": CropType.wheat,
+        "barley": CropType.wheat,
         "rice": CropType.rice,
         "paddy": CropType.rice,
+        "paddy_straw": CropType.rice,
         "rice_straw": CropType.rice,
         "maize": CropType.maize,
         "corn": CropType.maize,
+        "corn_cobs": CropType.maize,
         "maize_stover": CropType.maize,
         "sugarcane": CropType.sugarcane,
+        "sugar_cane": CropType.sugarcane,
         "sugarcane_trash": CropType.sugarcane,
+        "bagasse": CropType.sugarcane,
         "rice_husk": CropType.rice_husk,
+        "paddy_husk": CropType.rice_husk,
         "husk": CropType.rice_husk,
     }
     return alias_map.get(cleaned, CropType.unknown)
@@ -115,6 +162,31 @@ def _seg_roi_crop(bgr: np.ndarray, residue_mask: Optional[np.ndarray]) -> Option
     if (ry2 - ry1) < 48 or (rx2 - rx1) < 48:
         return None
     return bgr[ry1:ry2, rx1:rx2]
+
+
+def _yolo_straw_roi_crop(bgr: np.ndarray, det_out: Optional[dict]) -> Optional[np.ndarray]:
+    """Crop around top straw_residue YOLO detection box (+10% margin) when high-confidence box exists."""
+    if not det_out or not det_out.get("available"):
+        return None
+    straw_boxes = [
+        d for d in (det_out.get("detections") or [])
+        if str(d.get("class_name", "")).lower() == "straw_residue" and float(d.get("confidence", 0.0)) >= 0.45
+    ]
+    if not straw_boxes:
+        return None
+    top_box = max(straw_boxes, key=lambda d: float(d.get("confidence", 0.0)))
+    bbox = top_box.get("bbox_norm")
+    if not bbox or len(bbox) != 4:
+        return None
+    h, w = bgr.shape[:2]
+    x1, y1, x2, y2 = bbox
+    bx1, by1 = int(x1 * w), int(y1 * h)
+    bx2, by2 = int(x2 * w), int(y2 * h)
+    bw, bh = bx2 - bx1, by2 - by1
+    if bw < 36 or bh < 36 or (bw * bh) >= 0.85 * w * h:
+        return None
+    pad_x, pad_y = max(10, int(bw * 0.10)), max(10, int(bh * 0.10))
+    return bgr[max(0, by1 - pad_y):min(h, by2 + pad_y), max(0, bx1 - pad_x):min(w, bx2 + pad_x)]
 
 
 def _aggregate_prob_votes(views: list[tuple[dict, float]]) -> dict:
@@ -154,10 +226,14 @@ def _aggregate_prob_votes(views: list[tuple[dict, float]]) -> dict:
     }
 
 
-def _multi_crop_classify(bgr: np.ndarray, residue_mask: Optional[np.ndarray] = None) -> dict:
+def _multi_crop_classify(
+    bgr: np.ndarray,
+    residue_mask: Optional[np.ndarray] = None,
+    det_out: Optional[dict] = None,
+) -> dict:
     """
-    Ensemble EfficientNet-B0 probabilities across full frame, segmented residue ROI (when available),
-    center 68% crop, and optional quadrant tiles so neither sky/soil nor single-tile spikes skew crop detection.
+    Ensemble EfficientNet-B0 probabilities across full frame, YOLO straw ROI, segmented residue ROI,
+    center 68% crop, and quadrant tiles when confidence is borderline.
     """
     full = classify_residue(bgr)
     if full.get("model_version") == "untrained-unavailable":
@@ -167,10 +243,14 @@ def _multi_crop_classify(bgr: np.ndarray, residue_mask: Optional[np.ndarray] = N
     if h < 80 or w < 80:
         return full
 
-    views: list[tuple[dict, float]] = [(full, 1.5)]
+    views: list[tuple[dict, float]] = [(full, 1.4)]
     roi = _seg_roi_crop(bgr, residue_mask)
     if roi is not None:
-        views.append((classify_residue(roi), 2.1))
+        views.append((classify_residue(roi), 2.0))
+
+    y_roi = _yolo_straw_roi_crop(bgr, det_out)
+    if y_roi is not None:
+        views.append((classify_residue(y_roi), 1.65))
 
     ch, cw = int(h * 0.68), int(w * 0.68)
     y0, x0 = (h - ch) // 2, (w - cw) // 2
@@ -195,10 +275,7 @@ def _offline_agronomic_crop_hint(
     bgr: np.ndarray,
     residue_mask: Optional[np.ndarray] = None,
 ) -> tuple[CropType, str, str, float]:
-    """
-    Heuristic visual crop cue used strictly when BOTH Gemini Vision and local EfficientNet weights
-    are absent or below confidence threshold on a richly textured agricultural scene.
-    """
+    """Heuristic visual crop cue used when Groq Vision or trained weights cannot isolate a specific class."""
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
     h, s, v = cv2.split(hsv)
     gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
@@ -214,19 +291,86 @@ def _offline_agronomic_crop_hint(
         mean_s = float(np.mean(s))
         mean_v = float(np.mean(v))
 
-    # Warm golden hues (HSV H in 12..28) -> golden wheat / cereal straw
     if 12 <= mean_h <= 28 and mean_s > 60:
         return CropType.wheat, "Wheat Straw / Cereal Stubble (Heuristic Cue)", "Dry golden straw / stubble", 0.58
-    # Pale straw with warm chroma (avoid false match on gray/white non-straw backgrounds)
     if mean_v >= 145 and 28 <= mean_s <= 90 and 10 <= mean_h <= 32:
         return CropType.rice, "Rice Paddy Straw (Heuristic Cue)", "Scattered pale straw residue", 0.54
-    # Fine high-frequency granular texture -> rice husk / chopped biomass
     if lap_var > 450 and mean_v > 105:
         return CropType.rice_husk, "Milled Husk / Fine Straw (Heuristic Cue)", "Fine granular / fibrous residue", 0.52
-    # Darker coarse stover / cane trash
     if mean_h < 16 and mean_v < 130:
         return CropType.maize, "Coarse Stover / Cane Trash (Heuristic Cue)", "Coarse lignified stalks & residue", 0.53
     return CropType.wheat, "Cereal Crop Residue (Heuristic Cue)", "Mixed dry post-harvest residue", 0.50
+
+
+def _fuse_vision_and_classifier(
+    *,
+    v_crop: CropType,
+    v_variety: str,
+    v_residue: str,
+    v_conf: float,
+    vision_model: Optional[str],
+    classifier_available: bool,
+    cls_raw: dict,
+    local_crop: CropType,
+    local_label: str,
+    local_conf: float,
+) -> tuple[CropType, str, str, float, str]:
+    """
+    Combine domain-trained EfficientNet-B0 probabilities with Groq multimodal classification.
+    Returns (final_crop, final_variety, final_residue, final_conf, source_label).
+    """
+    model_tag = vision_model or "groq_vision"
+    if not classifier_available:
+        return v_crop, v_variety, v_residue, v_conf, f"groq_vision ({model_tag})"
+
+    probs: dict[str, float] = cls_raw.get("probabilities") or {}
+    pred_cat = str(cls_raw.get("predicted_category", "unknown"))
+
+    # Case 1: Both agree on a canonical crop -> calibrated confidence boost
+    if v_crop != CropType.unknown and local_crop == v_crop:
+        fused_conf = min(0.98, 0.52 * v_conf + 0.48 * local_conf + 0.12)
+        variety_out = (
+            v_variety
+            if v_variety and not any(tok in v_variety.lower() for tok in ("non-agricultural", "unclear", "unknown"))
+            else local_label
+        )
+        return v_crop, variety_out, v_residue, fused_conf, f"ensemble (efficientnet_b0 + {model_tag})"
+
+    # Case 2: Vision returned unknown/generic while EfficientNet-B0 confidently recognizes a primary residue
+    is_generic_v = not v_variety or any(tok in v_variety.lower() for tok in GENERIC_VARIETY_TOKENS)
+    if v_crop == CropType.unknown:
+        if local_crop != CropType.unknown and local_conf >= 0.48 and (is_generic_v or local_conf >= 0.64):
+            morph = v_residue if (v_residue and v_residue.lower() != "none") else DEFAULT_MORPHOLOGY[local_crop.value]
+            return (
+                local_crop,
+                local_label,
+                morph,
+                min(0.95, max(local_conf, 0.58 * local_conf + 0.42 * v_conf)),
+                f"ensemble (efficientnet_b0 + {model_tag})",
+            )
+        if pred_cat == "other_residue" and local_conf >= 0.55 and is_generic_v:
+            return CropType.unknown, "Other Agronomic Crop Residue", v_residue, max(v_conf, local_conf), f"ensemble ({model_tag} + efficientnet_b0)"
+        return v_crop, v_variety, v_residue, v_conf, f"groq_vision ({model_tag})"
+
+    # Case 3: Disagreement between two specific primary crops -> weighted log/prob vote
+    v_cat = CANONICAL_TO_CATEGORY.get(v_crop)
+    cnn_prob_for_v = float(probs.get(v_cat, 0.0)) if v_cat else 0.0
+    if local_crop != CropType.unknown and local_conf >= 0.48:
+        cnn_top_score = 0.58 * local_conf
+        vlm_top_score = 0.58 * cnn_prob_for_v + 0.42 * v_conf
+        if cnn_top_score > vlm_top_score and local_conf >= 0.65:
+            morph = v_residue if (v_residue and v_residue.lower() != "none") else DEFAULT_MORPHOLOGY[local_crop.value]
+            return (
+                local_crop,
+                local_label,
+                morph,
+                min(0.93, 0.62 * local_conf + 0.38 * (1.0 - max(0.0, v_conf - 0.5))),
+                f"ensemble (efficientnet_b0 override + {model_tag})",
+            )
+        fused_conf = max(0.55, 0.55 * v_conf + 0.45 * cnn_prob_for_v)
+        return v_crop, v_variety, v_residue, fused_conf, f"ensemble ({model_tag} + efficientnet_b0)"
+
+    return v_crop, v_variety, v_residue, v_conf, f"groq_vision ({model_tag})"
 
 
 def auto_detect_crop_and_residue(
@@ -234,13 +378,30 @@ def auto_detect_crop_and_residue(
     *,
     explicit_crop: Optional[CropType] = None,
     residue_mask: Optional[np.ndarray] = None,
+    det_out: Optional[dict] = None,
 ) -> dict:
     """
     Detect crop variety, residue morphology, and image validity automatically.
-    Combines multi-crop/mask-guided EfficientNet-B0 classification with multimodal AI vision
-    and genuine texture/color sanity checks (without false non-crop rejection when model files are absent).
+    Combines YOLO11n residue detection, multi-crop/ROI EfficientNet-B0 classification,
+    and Groq multimodal vision into one calibrated result.
     """
-    # 1) Local EfficientNet-B0 signal (multi-scale + segmented ROI + flip TTA when available)
+    if det_out is None:
+        try:
+            det_out = detect_residues(bgr, conf=0.22)
+        except Exception as exc:
+            logger.debug("YOLO detector unavailable: %s", exc)
+            det_out = None
+
+    has_straw_box = bool(
+        det_out
+        and det_out.get("available")
+        and any(
+            str(d.get("class_name", "")).lower() == "straw_residue"
+            and float(d.get("confidence", 0.0)) >= 0.55
+            for d in (det_out.get("detections") or [])
+        )
+    )
+
     cls_raw: dict = {}
     local_crop = CropType.unknown
     local_label = "Mixed / Other Crop Residue"
@@ -248,7 +409,7 @@ def auto_detect_crop_and_residue(
     pred_cat = "unknown"
     classifier_available = False
     try:
-        cls_raw = _multi_crop_classify(bgr, residue_mask=residue_mask)
+        cls_raw = _multi_crop_classify(bgr, residue_mask=residue_mask, det_out=det_out)
         classifier_available = cls_raw.get("model_version") != "untrained-unavailable"
         pred_cat = str(cls_raw.get("predicted_category", "unknown"))
         if pred_cat != "unknown":
@@ -259,27 +420,32 @@ def auto_detect_crop_and_residue(
     except Exception as exc:
         logger.debug("Local residue classifier unavailable: %s", exc)
 
-    # 2) Multimodal Gemini Vision analysis for fine-grained crop & non-crop inspection
+    residue_frac = (
+        float((residue_mask > 127).mean())
+        if (residue_mask is not None and residue_mask.shape[:2] == bgr.shape[:2])
+        else 0.0
+    )
+
+    # Multimodal Groq Vision with compact priors
     vision_data: Optional[dict] = None
     vision_model: Optional[str] = None
     try:
         jpeg_bytes = _encode_vision_jpeg(bgr)
-        raw_text, vision_model = generate_gemini_content(
-            [
-                types.Part.from_bytes(data=jpeg_bytes, mime_type="image/jpeg"),
-                VISION_CLASSIFICATION_PROMPT,
-            ],
-            temperature=0.15,
+        vision_prompt = _build_vision_prompt(cls_raw, residue_frac, det_out)
+        raw_text, vision_model = generate_groq_content(
+            vision_prompt,
+            image_bytes=jpeg_bytes,
+            image_mime_type="image/jpeg",
+            temperature=0.12,
             response_mime_type="application/json",
-            timeout_ms=22000,
+            timeout_ms=18000,
         )
         vision_data = extract_json_object(raw_text)
-    except GeminiUnavailableError as exc:
-        logger.info("Gemini multimodal crop vision skipped (fallback to local classifier): %s", exc)
+    except GroqUnavailableError as exc:
+        logger.info("Groq multimodal crop vision skipped (fallback to local classifier): %s", exc)
     except Exception as exc:
-        logger.warning("Gemini multimodal crop vision error: %s", exc)
+        logger.warning("Groq multimodal crop vision error: %s", exc)
 
-    # Combine explicit override (if legacy/API caller provided one) with Vision/Classifier outputs
     if vision_data:
         v_crop = _map_canonical_crop(str(vision_data.get("canonical_crop", "unknown")))
         v_variety = str(vision_data.get("detected_crop_variety") or "").strip() or CROP_DISPLAY_NAMES.get(v_crop.value, "Crop Residue")
@@ -291,9 +457,49 @@ def auto_detect_crop_and_residue(
         is_crop = bool(vision_data.get("is_crop_or_residue_image", True))
         visual_condition = str(vision_data.get("visual_condition") or "").strip()
         warning = vision_data.get("non_crop_warning")
-        warning_str = str(warning).strip() if warning and str(warning).lower() not in ("null", "none") else None
+        warning_str = (
+            str(warning).strip()
+            if warning and str(warning).strip().lower() not in ("null", "none", "none.", "n/a", "na", "false", "")
+            else None
+        )
 
-        if not is_crop and not warning_str:
+        # Override false non-crop rejection only with strong multimodal local field evidence
+        if (
+            not is_crop
+            and classifier_available
+            and local_crop != CropType.unknown
+            and local_conf >= 0.70
+            and (residue_frac >= 0.04 or has_straw_box)
+        ):
+            is_crop = True
+            v_crop = local_crop
+            v_variety = local_label
+            v_residue = DEFAULT_MORPHOLOGY.get(local_crop.value, "Post-harvest crop residue")
+            v_conf = local_conf
+            warning_str = None
+
+        source = f"groq_vision ({vision_model})" if vision_model else "groq_vision"
+        if is_crop:
+            warning_str = None
+            v_crop, v_variety, v_residue, v_conf, source = _fuse_vision_and_classifier(
+                v_crop=v_crop,
+                v_variety=v_variety,
+                v_residue=v_residue,
+                v_conf=v_conf,
+                vision_model=vision_model,
+                classifier_available=classifier_available,
+                cls_raw=cls_raw,
+                local_crop=local_crop,
+                local_label=local_label,
+                local_conf=local_conf,
+            )
+            if v_crop == CropType.unknown and "non-agricultural" in v_variety.lower():
+                hint_crop, hint_label, hint_morph, hint_conf = _offline_agronomic_crop_hint(bgr, residue_mask=residue_mask)
+                v_crop = hint_crop
+                v_variety = hint_label
+                v_residue = hint_morph
+                v_conf = max(v_conf, hint_conf)
+        elif not warning_str:
             warning_str = (
                 "This image does not appear to show post-harvest crop residue or agricultural stubble. "
                 "Please upload a clear daylight field photograph for reliable agronomic estimates."
@@ -310,14 +516,15 @@ def auto_detect_crop_and_residue(
             "detected_crop_variety": detected_label,
             "residue_type": v_residue,
             "detection_confidence": round(v_conf, 4),
-            "detection_source": f"gemini_vision ({vision_model})" if vision_model else "gemini_vision",
+            "detection_source": source,
             "is_crop_image": is_crop,
             "visual_condition": visual_condition,
             "non_crop_warning": warning_str,
             "classification": cls_raw or None,
+            "detection": det_out,
         }
 
-    # Offline / local EfficientNet-B0 + visual texture fallback
+    # Offline / rate-limited fallback: domain EfficientNet-B0 + YOLO + visual texture guard
     chosen_crop = explicit_crop if explicit_crop is not None else local_crop
     residue_desc = "Post-harvest crop residue"
     if explicit_crop is not None:
@@ -331,39 +538,41 @@ def auto_detect_crop_and_residue(
         channel_std = max(float(np.std(bgr[:, :, c])) for c in range(3))
         tex_std = max(float(np.std(gray)), channel_std)
         lap_var = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+        classifier_confident = classifier_available and (
+            (local_crop != CropType.unknown and local_conf >= 0.42)
+            or (pred_cat == "other_residue" and local_conf >= 0.68 and residue_frac >= 0.08)
+        )
         looks_flat_or_non_crop = (
-            tex_std < 6.0
-            or (
-                tex_std < 11.0
-                and lap_var < 4.0
-                and not (classifier_available and local_conf >= 0.65 and local_crop != CropType.unknown)
-            )
+            (tex_std < 4.5 or (tex_std < 8.5 and lap_var < 2.0))
+            and residue_frac < 0.03
+            and not classifier_confident
+        )
+        # When domain EfficientNet-B0 weights are mounted and gave NO confident residue class,
+        # reject non-residue / non-crop photos cleanly instead of forcing "wheat" heuristics.
+        lacks_local_residue_evidence = (
+            classifier_available
+            and not classifier_confident
+            and not (has_straw_box and residue_frac >= 0.15)
         )
 
-        if looks_flat_or_non_crop:
-            detected_label = "Low-Texture / Unclear Scene"
-            source = cls_raw.get("model_version", "heuristic_fallback") if classifier_available else "texture_guard"
+        if looks_flat_or_non_crop or lacks_local_residue_evidence:
+            chosen_crop = CropType.unknown
+            detected_label = "Low-Texture / Non-Residue Scene" if looks_flat_or_non_crop else "Unrecognized / Non-Residue Scene"
+            source = cls_raw.get("model_version", "texture_guard") if classifier_available else "texture_guard"
             conf = local_conf if classifier_available else 0.1
             is_crop = False
             warning_str = (
-                "Low visual texture or insufficient agricultural detail. "
+                "Low visual texture or insufficient agricultural residue detail. "
                 "Upload a clear daylight field residue photo (wheat straw, paddy straw, maize stover, cane trash, or rice husk)."
             )
-        elif classifier_available and local_conf >= 0.34 and local_crop != CropType.unknown:
+        elif classifier_available and local_conf >= 0.38 and local_crop != CropType.unknown:
             detected_label = local_label
-            morph_map = {
-                "wheat_straw": "Wheat straw swath / standing stubble",
-                "rice_straw": "Scattered paddy straw / field stubble",
-                "maize_stover": "Coarse maize stover & cob residue",
-                "sugarcane_trash": "Fibrous sugarcane trash & leaf residue",
-                "rice_husk": "Milled rice husk / fine chaff",
-            }
-            residue_desc = morph_map.get(pred_cat, "Post-harvest crop residue")
+            residue_desc = DEFAULT_MORPHOLOGY.get(local_crop.value, "Post-harvest crop residue")
             source = cls_raw.get("model_version", "efficientnet_b0")
             conf = local_conf
             is_crop = True
             warning_str = None
-        elif classifier_available and pred_cat == "other_residue" and local_conf >= 0.52:
+        elif classifier_available and pred_cat == "other_residue" and local_conf >= 0.55:
             chosen_crop = CropType.unknown
             detected_label = "Other Agronomic Crop Residue (Cotton / Legume / Stalks)"
             residue_desc = "Mixed non-cereal post-harvest crop residue"
@@ -372,19 +581,12 @@ def auto_detect_crop_and_residue(
             is_crop = True
             warning_str = None
         else:
-            # Missing classifier weights or ambiguous low-confidence scene: use mask-aware visual cue
             hint_crop, hint_label, hint_morph, hint_conf = _offline_agronomic_crop_hint(bgr, residue_mask=residue_mask)
-            if classifier_available and local_conf > hint_conf and local_crop != CropType.unknown:
-                chosen_crop = local_crop
-                detected_label = local_label
-                conf = local_conf
-                source = cls_raw.get("model_version", "efficientnet_b0")
-            else:
-                chosen_crop = hint_crop
-                detected_label = hint_label
-                residue_desc = hint_morph
-                conf = hint_conf
-                source = "offline_agronomic_cue"
+            chosen_crop = hint_crop
+            detected_label = hint_label
+            residue_desc = hint_morph
+            conf = hint_conf
+            source = "offline_agronomic_cue"
             is_crop = True
             warning_str = None
 
@@ -402,4 +604,5 @@ def auto_detect_crop_and_residue(
         ),
         "non_crop_warning": warning_str,
         "classification": cls_raw or None,
+        "detection": det_out,
     }

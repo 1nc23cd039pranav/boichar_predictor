@@ -35,7 +35,7 @@ export const TermsPage: React.FC = () => (
             <h2>3. Image Handling & Third-Party Processing</h2>
             <p className="text-secondary">
               Uploaded images are decoded in memory for analysis and are not permanently persisted by default. When enabled,
-              computed numeric metrics (never raw photos) may be sent to Google Gemini for advisory text generation.
+              computed numeric metrics (never raw photos) may be sent to Groq AI for advisory text generation.
             </p>
           </section>
           <section className="stack stack--2">
@@ -70,7 +70,7 @@ export const PrivacyPage: React.FC = () => (
           <section className="stack stack--2">
             <h2>Third-Party Advisory API</h2>
             <p className="text-secondary">
-              Only computed numeric metrics and crop descriptors are sent to Google Gemini when generating optional AI
+              Only computed numeric metrics and crop descriptors are sent to Groq AI when generating optional AI
               advisories; deterministic screening summaries operate offline when unavailable.
             </p>
           </section>

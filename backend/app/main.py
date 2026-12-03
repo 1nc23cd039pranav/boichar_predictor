@@ -35,7 +35,6 @@ from fastapi.responses import Response, JSONResponse
 from app.config import (
     DEFAULT_AREA_M2, DEFAULT_HEIGHT_M, HEIGHT_DEFAULTS,
     SEG_MODEL_VERSION, SPECTRAL_MODEL_VERSION, REGRESSION_MODEL_VERSION,
-    GEMINI_MODEL,
     CORS_ORIGINS,
     DEFAULT_CARBON_PRICE_INR_PER_TCO2E, SOIL_TYPES,
 )
@@ -50,7 +49,7 @@ from app.services.crop_vision  import auto_detect_crop_and_residue
 from app.services.segmentation  import segment_field
 from app.services.spectral_gan  import predict_spectrum
 from app.services.pyrolysis     import compute_yield
-from app.services.gemini_advisor import get_advisory
+from app.services.ai_advisor     import get_advisory
 from app.services.report        import generate_report
 from app.services.evidence     import get_evidence_summary
 from app.services.analysis_log import initialize_database, list_analyses, save_analysis
@@ -65,6 +64,7 @@ from app.routers import vision as vision_router
 from app.routers import modeling as modeling_router
 from app.routers import fields as fields_router
 from app.routers import admin as admin_router
+from app.routers import farmer_chat as farmer_chat_router
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("main")
@@ -157,6 +157,7 @@ app.include_router(vision_router.router)
 app.include_router(modeling_router.router)
 app.include_router(fields_router.router)
 app.include_router(admin_router.router)
+app.include_router(farmer_chat_router.router)
 
 app.add_middleware(
     CORSMiddleware,
@@ -266,6 +267,7 @@ async def analyze(
     soil_type: Optional[str] = Form(default=None),
     soil_ph: Optional[float] = Form(default=None, ge=3.0, le=11.0),
     next_crop: Optional[str] = Form(default=None, max_length=80),
+    language: str = Form(default="en", max_length=32),
     user: Optional[dict] = Depends(get_current_user),
 ):
     t_total = time.perf_counter()
@@ -367,6 +369,18 @@ async def analyze(
         except Exception as exc:
             logger.debug("Optional classification summary skipped: %s", exc)
     det_summary: Optional[DetectionSummary] = None
+    det_raw = vision_out.get("detection")
+    if isinstance(det_raw, dict):
+        try:
+            det_summary = DetectionSummary(
+                available=bool(det_raw.get("available")),
+                model_used=str(det_raw.get("model_used") or "unavailable"),
+                instance_count=int(det_raw.get("instance_count") or 0),
+                detections=list(det_raw.get("detections") or [])[:25],
+                note=str(det_raw.get("note") or ""),
+            )
+        except Exception as exc:
+            logger.debug("Optional detection summary skipped: %s", exc)
 
     # ---- Stage 3: Spectral reconstruction ----
     t3 = time.perf_counter()
@@ -455,8 +469,20 @@ async def analyze(
         visual_condition=visual_condition,
         is_crop_image=is_crop_image,
         carbon_sequestered_kg_co2e=pyr_out.carbon_sequestered_kg_co2e,
+        avoided_burning_kg_co2e=pyr_out.avoided_burning_kg_co2e,
+        avoided_pm25_g=pyr_out.avoided_pm25_g,
         temperature_c=pyrolysis_temperature_c,
         kiln_type=kiln_type,
+        area_m2=area_m2,
+        stubble_height_m=h_stubble,
+        yield_low_kg=pyr_out.biochar_yield.low,
+        yield_high_kg=pyr_out.biochar_yield.high,
+        soil_type=soil_type if soil_type in SOIL_TYPES else None,
+        soil_dose_kg_per_acre=pyr_out.soil_dose_kg_per_acre if soil_type in SOIL_TYPES else None,
+        next_crop=next_crop,
+        farmer_region=user.get("region") if user else None,
+        detection_confidence=det_conf,
+        language=language,
     )
 
     adv_result = AdvisoryResult(

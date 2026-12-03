@@ -19,8 +19,7 @@ sys.path.insert(0, str(ROOT))
 
 from app.config import GLOBAL_SEED, BAND_LIST_NM, CHECKPOINT_DIR
 
-DOCS = ROOT.parent / "docs"
-DOCS.mkdir(exist_ok=True)
+DOCS = CHECKPOINT_DIR
 
 np.random.seed(GLOBAL_SEED)
 
@@ -274,6 +273,7 @@ def generate_results_md():
         "",
     ]
 
+    DOCS.mkdir(parents=True, exist_ok=True)
     result_path = DOCS / "results.md"
     result_path.write_text("\n".join(lines), encoding="utf-8")
     print(f"Results written to {result_path}")

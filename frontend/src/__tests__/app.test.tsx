@@ -15,6 +15,7 @@ import { CaptureUploader } from '../components/CaptureUploader';
 import { ImageViewer } from '../components/ImageViewer';
 import { AdminResearchPage } from '../pages/AdminResearchPage';
 import { AccuracyPage } from '../pages/AccuracyPage';
+import { FarmChatPage } from '../pages/FarmChatPage';
 
 function wrap(ui: ReactNode) {
   return (
@@ -144,6 +145,75 @@ describe('AgriBiochar Intelligence Core UI', () => {
     expect(screen.queryByText(/^Biomass$/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/^Carbon$/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/^Assistant$/i)).not.toBeInTheDocument();
+  });
+
+  it('discards orphaned stored user state when auth token is absent', () => {
+    localStorage.removeItem('agri_token');
+    localStorage.setItem(
+      'agri_user',
+      JSON.stringify({ id: 9, email: 'stale@example.com', name: 'Stale Farmer', role: 'farmer', created_at: '2026-12-01T00:00:00Z' })
+    );
+    render(wrap(<Nav />));
+    expect(localStorage.getItem('agri_user')).toBeNull();
+    expect(screen.getAllByText(/Sign in/i).length).toBeGreaterThan(0);
+  });
+
+  it('renders personal multilingual FarmChatPage for an authenticated farmer', async () => {
+    localStorage.setItem('agri_token', 'fake-jwt-token');
+    localStorage.setItem(
+      'agri_user',
+      JSON.stringify({ id: 7, email: 'farmer@example.com', name: 'Asha Farmer', role: 'farmer', region: 'Punjab', created_at: '2026-12-01T00:00:00Z' })
+    );
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (url.includes('/api/auth/me')) {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: () =>
+              Promise.resolve({
+                id: 7,
+                email: 'farmer@example.com',
+                name: 'Asha Farmer',
+                role: 'farmer',
+                region: 'Punjab',
+                created_at: '2026-12-01T00:00:00Z',
+              }),
+          } as Response);
+        }
+        if (url.includes('/api/farmer-chat/context-summary')) {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: () =>
+              Promise.resolve({
+                farmer: { id: 7, name: 'Asha Farmer', region: 'Punjab' },
+                counts: { fields: 2, analyses: 1, biomass: 0, carbon: 0, simulations: 0, quality: 0 },
+                supported_languages: [
+                  { code: 'auto', label: 'Auto-detect (Same as your message)' },
+                  { code: 'en', label: 'English' },
+                  { code: 'hi', label: 'Hindi (हिन्दी)' },
+                  { code: 'pa', label: 'Punjabi (ਪੰਜਾਬੀ)' },
+                ],
+              }),
+          } as Response);
+        }
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () => Promise.resolve({ conversations: [] }),
+        } as Response);
+      })
+    );
+
+    render(wrap(<FarmChatPage />));
+    expect(await screen.findByText(/Farm Friend — Asha/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Reply Language/i)).toBeInTheDocument();
+    expect(screen.getByText(/unrecorded lab tests or live prices are never guessed/i)).toBeInTheDocument();
+    expect(screen.getByText(/हिन्दी में पूछें/i)).toBeInTheDocument();
+    localStorage.removeItem('agri_token');
+    localStorage.removeItem('agri_user');
   });
 
   it('renders AccuracyPage with updated benchmark evaluations', () => {
