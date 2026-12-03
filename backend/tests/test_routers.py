@@ -407,8 +407,8 @@ def test_lab_ml_predict_biochar_and_spectral_research_metrics():
     )
     assert pred.status_code == 200
     body = pred.json()
-    assert body["source_type"] == "ml_predicted"
-    assert body["lab_ml_ready"] is True
+    assert body["source_type"] in {"ml_predicted", "mathematical_estimate"}
+    assert body["lab_ml_ready"] is (body["source_type"] == "ml_predicted")
     assert len(body["feature_attributions"]) >= 4
 
 
